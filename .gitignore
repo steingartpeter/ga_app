@@ -22,3 +22,6 @@
 .DS_Store
 *.swp
 *~
+
+# Adatbázis-belépési fájlok
+/config/*.cnf

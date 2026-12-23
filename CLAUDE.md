@@ -43,7 +43,7 @@ Rendelés állapotai: `RECEIVED → ALLOCATED → RELEASED → PICKING → PICKE
 | Szerepkör | Hatókör |
 |---|---|
 | `admin` | Felhasználók, törzsadatok, interfészek beállítása |
-| `warehouse_manager` | Minden tulajdonos készlete, hullámindítás, leltárjóváhagyás |
+| `warehouse_manager` | Minden tulajdonos készlete, hullámindítás, áthelyezés indítása, selejtezés, leltárjóváhagyás |
 | `warehouse_worker` | Mobil felület: a raktári feladatok végrehajtása |
 | `trouble_shooter` | Kivételek kezelése: fizikailag nem elvégezhető mozgás igazolása, áthelyezés indítása, cikk–tárhely összerendelés felbontása |
 | `owner_user` | Csak a hozzárendelt tulajdonos(ok) adatai, olvasás és riport |
@@ -143,6 +143,13 @@ php tests/run.php [szűrő]          # tesztek (külön tesztadatbázison)
 - Standard tárhely (`STORAGE`) az, ahová készletre venni és ahonnan komissiózni lehet. Itt a tulajdonos–cikk–tárhely hármas egyedi: egy cikknek egy helye van, egy helyen egy cikk áll. A tulajdonos és a cikk így megadja a szedési helyet; a komissiózás alapja mindig vevői rendelés.
 - A szabad helyet az első betárolás rendeli a cikkhez. Az összerendelés nulla készletnél is megmarad, amíg a cikket ki nem vezetik a beszerzési és értékesítési láncból; addig más cikk, vagy más tulajdonos azonos cikke nem kerülhet oda. Felbontani a `trouble_shooter` tudja, az adminisztráció jelzése alapján.
 - **Ha a cikk nem fér el a helyén:** a dolgozó jelzi → a `trouble_shooter` a rendszerben leigazolja a fizikailag lehetetlen betárolást → a teljessé vált készletre áthelyezést indít egy elég nagy szabad helyre → a dolgozó átviszi az árut, és igazolással befejezi az áthelyezést. Második tárhely nem nyitható.
+- A cikk életciklusa: `ACTIVE → PHASING_OUT → DISCONTINUED`. Kifutó cikkre új avizó nem fogadható, a maradék eladható.
+- Áthelyezést a `trouble_shooter` és a `warehouse_manager` indíthat. A készlet, a foglalás és az összerendelés az igazoláskor kerül át; addig a forráshelyről nem lehet szedni.
+- Nyitott „nem fér el" jelzés a cikk minden további mozgását blokkolja a lezárásáig (a megkezdett szedés befejezhető).
+- Minden raktári szerepkör olvashatja az összes készletet; az `owner_user` csak a saját tulajdonosaiét.
+- A cikkszám betűi létrehozáskor nagybetűssé alakulnak, felületen és importnál is.
+- Zárolt áru selejtezése `warehouse_manager` joggal, kötelező indokkal. Méretadatot nem tartunk nyilván.
+- Az alapmodulok részletes szabályai: `docs/spec-01-alapmodulok.md`.
 - Minden cikk darabonként szerepel a készleten. A folyadék egysége a kiszerelés (flakon, hordó), cikkenként egyetlen kiszereléssel; mértékegység-átváltás nincs.
 
 ## Nyitott kérdések

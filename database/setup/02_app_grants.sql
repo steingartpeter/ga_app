@@ -1,0 +1,34 @@
+-- Az alkalmazás-felhasználó táblaszintű jogai.
+-- MySQL-rendszergazda futtatja a migrációk UTÁN, és minden új tábla után újra; megismételhető.
+--
+-- Adatbázisszintű (ga_app.*) jogot az alkalmazás-felhasználó NEM kaphat: az a naplótáblákra
+-- is érvényes lenne, és táblaszinten nem vonható vissza.
+-- A schema_migrations táblára szándékosan nincs joga.
+
+-- Törzsadat: nincs DELETE, a rekord inaktiválódik.
+GRANT SELECT, INSERT, UPDATE ON ga_app.owners TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON ga_app.users TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON ga_app.items TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON ga_app.locations TO 'ga_app_app'@'localhost';
+
+-- A szerepkörök és jogosultságok csak migrációval változnak.
+GRANT SELECT ON ga_app.roles TO 'ga_app_app'@'localhost';
+GRANT SELECT ON ga_app.permissions TO 'ga_app_app'@'localhost';
+GRANT SELECT ON ga_app.role_permissions TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, DELETE ON ga_app.user_roles TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, DELETE ON ga_app.user_owners TO 'ga_app_app'@'localhost';
+
+-- Készlet és összerendelés: a nullás készletsor és a felbontott összerendelés törlődik.
+GRANT SELECT, INSERT, UPDATE, DELETE ON ga_app.stock TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE ON ga_app.location_assignments TO 'ga_app_app'@'localhost';
+
+-- Feladatok és kérések.
+GRANT SELECT, INSERT, UPDATE ON ga_app.processed_requests TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON ga_app.no_fit_reports TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON ga_app.transfer_tasks TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT ON ga_app.count_requests TO 'ga_app_app'@'localhost';
+
+-- Naplók: csak bővíthetők.
+GRANT SELECT, INSERT ON ga_app.stock_operations TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT ON ga_app.stock_movements TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT ON ga_app.audit_log TO 'ga_app_app'@'localhost';

@@ -1,0 +1,158 @@
+# Adatbázis – alapmodulok
+
+MySQL 8.4, InnoDB, `utf8mb4`. Az üzleti szabályok forrása a `docs/spec-01-alapmodulok.md`; ez a dokumentum azt írja le, hogyan jelennek meg a sémában.
+
+## Telepítés
+
+1. MySQL-rendszergazdaként: `database/setup/01_users.sql`. Létrehozza az adatbázist és a két felhasználót, és egyszer kiírja a generált jelszavakat.
+2. A `config/local.example.php` másolata `config/local.php` néven, a jelszavakkal kitöltve.
+3. `php bin/migrate.php`
+4. MySQL-rendszergazdaként: `database/setup/02_app_grants.sql`. Minden új tábla után bővíteni kell, és újra futtatni.
+
+| Felhasználó | Használja | Jog |
+|---|---|---|
+| `ga_app_migrator` | `bin/migrate.php` | Séma- és adatmódosítás az adatbázisban |
+| `ga_app_app` | web, cron | Táblánként megadott jogok; a naplókon csak `SELECT` és `INSERT` |
+
+## Migrációk
+
+- Egy fájl pontosan egy SQL-utasítás. A DDL implicit commitot végez, ezért több utasítás félig lefuthatna; egyetlen utasítást a szerver vagy teljesen végrehajt, vagy sehogy. Több utasítást a futtató elutasít.
+- A `schema_migrations` tárolja a sorszámot, a tartalom SHA-256 lenyomatát és az állapotot.
+- A futtató megáll, ha egy lefuttatott fájl megváltozott vagy hiányzik, ha egy új fájl sorszáma kisebb az utolsónál, vagy ha már fut egy másik migráció.
+- Szerverhiba után az adatbázis változatlan: a fájl javítható és újra futtatható.
+- Ha a folyamat vagy a kapcsolat futás közben megszakad, a bejegyzés `RUNNING` marad, és a futtató nem lép tovább. A kezelő megnézi, hogy az utasítás hatása megvan-e, majd lezárja:
+
+```bash
+php bin/migrate.php status
+php bin/migrate.php resolve 0014 applied   # a hatása megvan
+php bin/migrate.php resolve 0014 pending   # nincs meg, fusson újra
+```
+
+## Táblák
+
+| Tábla | Tartalom | Megjegyzés |
+|---|---|---|
+| `owners` | Készlettulajdonosok | |
+| `users`, `roles`, `permissions` | Felhasználók, szerepkörök, jogosultságok | A két utóbbi csak migrációval változik |
+| `role_permissions`, `user_roles`, `user_owners` | Hozzárendelések | A `user_owners` adja a tulajdonosi szűrőt |
+| `items` | Cikkek | Cikkszám és vonalkód tulajdonosonként egyedi |
+| `locations` | Tárhelyek | `owner_id`: aktuális tulajdonos, üres helynél `NULL` |
+| `location_assignments` | Cikk és standard hely kapcsolata | Csak `STORAGE` helyre |
+| `stock` | Aktuális készlet | Csak a `StockMovementService` írja |
+| `processed_requests` | Feldolgozott kérések és válaszuk | Idempotencia |
+| `stock_operations` | Készletművelet: típus, mennyiség, ok, hivatkozás, felhasználó, idő | Csak bővíthető |
+| `stock_movements` | A művelet előjeles sorai helyenként | Csak bővíthető |
+| `no_fit_reports` | „Nem fér el” jelzések | |
+| `transfer_tasks` | Teljes áthelyezés, zárolás, feloldás | |
+| `count_requests` | Leltárkérések | A leltármodul bővíti |
+| `audit_log` | Műveleti napló | Csak bővíthető |
+
+```mermaid
+erDiagram
+    owners ||--o{ items : "birtokolja"
+    owners |o--o{ locations : "aktuális tulajdonos"
+    items ||--o| location_assignments : "standard helye"
+    locations ||--o| location_assignments : "cikke"
+    items ||--o{ stock : ""
+    locations ||--o{ stock : ""
+    processed_requests ||--o{ stock_operations : "elindítja"
+    items ||--o{ stock_operations : ""
+    stock_operations ||--|{ stock_movements : "1 vagy 2 sor"
+    stock_operations |o--o| stock_operations : "visszakönyveli"
+    locations ||--o{ stock_movements : ""
+    items ||--o{ no_fit_reports : ""
+    locations ||--o{ no_fit_reports : "átvételi és standard hely"
+    items ||--o{ transfer_tasks : ""
+    locations ||--o{ transfer_tasks : "forrás, cél"
+    no_fit_reports |o--o{ transfer_tasks : "kiváltja"
+    stock_operations |o--o{ transfer_tasks : "kivételes betárolás"
+    transfer_tasks |o--o{ count_requests : "eltérés"
+    items ||--o{ count_requests : ""
+    locations ||--o{ count_requests : ""
+    users ||--o{ user_roles : ""
+    roles ||--o{ user_roles : ""
+    roles ||--o{ role_permissions : ""
+    permissions ||--o{ role_permissions : ""
+    users ||--o{ user_owners : ""
+    owners ||--o{ user_owners : ""
+    users ||--o{ processed_requests : ""
+    users |o--o{ audit_log : ""
+    owners |o--o{ audit_log : ""
+```
+
+A többi `users` hivatkozás (létrehozó, végrehajtó, lezáró) az áttekinthetőség miatt nem szerepel.
+
+## Tervezési döntések
+
+**Művelet és mozgássor.** A közös adatok a `stock_operations` táblában vannak, ennek `id`-je a közös műveletazonosító. A mozgássor összetett idegen kulccsal kötődik hozzá, ezért tulajdonosa, cikke, típusa és abszolút mennyisége nem térhet el a műveletétől. Irányonként egy sor lehet. A felhasználó, az idő és a `request_id` összekapcsolással olvasható.
+
+**Egyetlen egyedi készletkulcs.** A `stock` táblára nem kerülhet további egyedi kulcs, például „helyenként egy sor”. Az `INSERT … ON DUPLICATE KEY UPDATE` bármelyik egyedi kulcs ütközésére frissít, ezért egy második kulcs hibaüzenet helyett más cikk sorához adná a mennyiséget. Az egy cikk – egy hely szabályt a `location_assignments` két egyedi kulcsa védi.
+
+**Idegen kulcsok és a 3.4 sorrendje.** Az igazolásban az összerendelés előbb vált át, mint a készlet, a forráshely pedig a feladat lezárása előtt veszíti el a tulajdonosát. Ezért nincs idegen kulcs a készlettől az összerendelésre, és a feladat helyeinek tulajdonosát sem ellenőrzi idegen kulcs.
+
+**Nyitott feladatok.** Az `open_*` generált oszlopok lezárt feladatnál `NULL` értékűek, így az egyediség és a helytípus rögzítése csak a nyitott feladatra érvényes.
+
+**HU bevezetése.** A `hu_key` generált oszlop üres HU-nál 0, ezért a készletkulcs most is egyedi. Addig a `ck_stock_no_hu` és a `ck_stock_movements_no_hu` tiltja a kitöltést. A HU-modul migrációi ezt a két feltételt törlik, és `(owner_id, handling_unit_id)` idegen kulcsot adnak hozzá; a készletkulcs és a meglévő adat nem változik.
+
+**Idempotencia.** A `processed_requests` sora a tranzakció első utasítása, a `response` a véglegesítés előtt kerül bele. Párhuzamos ismétlés az egyedi kulcson vár, majd 1062-es hibát kap: ekkor `ROLLBACK` után kell kiolvasni az eredeti választ. Eltérő `request_hash`, `action` vagy `user_id` esetén a kérés hibás, nem ismétlés.
+
+**Rendezés.** A cikkszám, a tulajdonoskód és a felhasználónév kis- és nagybetűre nem, ékezetre érzékeny. A vonalkód pontos egyezést kíván. Az időpontok UTC-ben vannak.
+
+## Mit véd az adatbázis
+
+| Szabály | Eszköz |
+|---|---|
+| Készlet és összerendelés csak saját cikkre és saját helyre | `(owner_id, item_id)` és `(location_id, owner_id, location_type)` idegen kulcs |
+| Egy cikknek egy standard helye, egy helynek egy cikke van | Két egyedi kulcs a `location_assignments` táblán |
+| Összerendelés csak `STORAGE` helyre | Állandó `location_type` az idegen kulcsban |
+| Nincs negatív készlet és túlfoglalás | `ck_stock_quantity`, `ck_stock_reserved` |
+| `STORAGE` helyen csak `AVAILABLE`, `BLOCKED` helyen soha | `ck_stock_status_by_type` |
+| Egyedi készletkulcs üres HU mellett is | `uq_stock_key` |
+| Hely típusa és tulajdonosa nem változik, amíg készlet vagy összerendelés köti | Idegen kulcs a típussal és a tulajdonossal |
+| Inaktív helynek nincs tulajdonosa, így készlete sem | `ck_locations_inactive_has_no_owner` |
+| Cikkenként egy nyitott jelzés és egy nyitott teljes áthelyezés, célhelyenként egy nyitott teljes áthelyezés | Egyedi kulcs generált oszlopon |
+| Nyitott feladat célhelyének típusa megfelelő és rögzített; `FULL` és `UNBLOCK` esetén a forrásé is | `open_*_type` az idegen kulcsban |
+| A mozgás két sora azonos nagyságú és ellentétes; egy művelet egyszer könyvelhető vissza, azonos mennyiséggel | Összetett idegen kulcsok, egyedi kulcsok |
+| Selejtezéshez indok kell | `ck_stock_operations_scrap_reason` |
+| Egy `request_id` egyszer könyvelhető | `uq_processed_requests_request_id` |
+| A naplók nem módosíthatók | Táblaszintű jogok |
+
+## Mit véd csak a service
+
+Ezekre teszt kell, mert hibás kód esetén az adatbázis nem jelez:
+
+1. A készlet egyenlő a mozgások összegével, és a két helyet érintő művelet mindkét sora elkészül.
+2. `STORAGE` helyen csak az oda rendelt cikk készlete állhat.
+3. A `reserved_quantity` egyenlő a rendelési foglalások és a nyitott zárolási, feloldási feladatok összegével; foglalni csak standard helyen lehet.
+4. A lefoglalt célhelyre (`target_location_id`, `previous_target_location_id`) más nem tárolható be, és más feladat sem használhatja. Ugyanez igaz a zárolás `BLOCKED` helyére két tulajdonos esetén.
+5. A feladat és a jelzés helyei a tulajdonoshoz tartoznak vagy szabadok; a jelzés átvételi helye `RECEIVING`, a zárolás forrása `STORAGE` vagy `RECEIVING`.
+6. A kint lévő áru helyére (`outstanding_location_id`) a feladat lezárásáig csak ugyanaz a tulajdonos vehet át, és a típusa nem változhat.
+7. A `locations.owner_id` értéke `NULL` lesz, amikor a hely kiürül és nincs összerendelése.
+8. A teljes áthelyezés mennyisége a teljes készlet, és a forráshely mennyisége közben nem változik.
+9. A tárhely, a cikk és a tulajdonos állapotának hatása: `LOCKED`, `COUNTING`, `INACTIVE`, `PHASING_OUT`, `DISCONTINUED`, valamint az inaktiválás feltételei nyitott feladat esetén.
+10. Az állapotátmenetek sorrendje, például hogy lezárt feladat nem nyílik újra.
+11. A mozgástípushoz tartozó helytípusok (spec 4.3), és hogy a visszakönyvelés az eredeti helyeket fordítja meg.
+12. Az összerendelés felbontásának feltételei (spec 3.6).
+13. Jogosultság, zárolási sorrend, és hogy a `response` a véglegesítés előtt kitöltődik.
+14. Nyitott „nem fér el” jelzés mellett a cikk további mozgásai tiltottak (spec 3.3).
+15. A cikkszám nagybetűssé alakítása; az adatbázis a kisbetűs alakot is elfogadja, de azonosnak tekinti.
+
+Az 1. és a 2. pont egyeztető lekérdezései; mindkettőnek üres eredményt kell adnia:
+
+```sql
+SELECT owner_id, item_id, location_id, hu_key, stock_status, SUM(quantity) AS difference
+FROM (
+    SELECT owner_id, item_id, location_id, hu_key, stock_status, quantity FROM stock
+    UNION ALL
+    SELECT owner_id, item_id, location_id, COALESCE(handling_unit_id, 0), stock_status, -quantity
+    FROM stock_movements
+) AS u
+GROUP BY owner_id, item_id, location_id, hu_key, stock_status
+HAVING difference <> 0;
+
+SELECT s.id
+FROM stock s
+LEFT JOIN location_assignments a
+       ON a.owner_id = s.owner_id AND a.item_id = s.item_id AND a.location_id = s.location_id
+WHERE s.location_type = 'STORAGE' AND a.id IS NULL;
+```
