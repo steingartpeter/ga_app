@@ -78,12 +78,12 @@ Hívási irány: Controller → Service → Repository → PDO. SQL csak Reposit
 
 1. **Egyetlen kapu:** a `stock` táblát kizárólag a `StockMovementService` módosítja. Ez vonatkozik az importra, a leltárra és az adminfunkciókra is.
 2. **Egy tranzakció:** a készletváltozás, a `stock_movements` sor és a kapcsolódó feladat állapota együtt véglegesül, vagy együtt gördül vissza.
-3. **Zárolás:** az érintett készletsorokat `SELECT … FOR UPDATE` zárolja, mindig növekvő `id` sorrendben; az ellenőrzés a zárolás után történik. Deadlock (1213) és lock timeout (1205) esetén teljes `ROLLBACK`, majd legfeljebb 3 próbálkozás.
+3. **Zárolás:** `SELECT … FOR UPDATE` előbb az érintett tárhelyekre, majd a készletsorokra, mindkettőnél növekvő `id` sorrendben; az ellenőrzés a zárolás után történik. Deadlock (1213) és lock timeout (1205) esetén teljes `ROLLBACK`, majd legfeljebb 3 próbálkozás.
 4. **Nincs negatív készlet:** ellenőrzés a service-ben, és `CHECK (quantity >= 0)`, `CHECK (reserved_quantity BETWEEN 0 AND quantity)` az adatbázisban.
-5. **Tulajdonosi elkülönítés:** minden tulajdonoshoz kötött táblában `owner_id NOT NULL`, és összetett idegen kulcs, pl. `(owner_id, item_id) → items(owner_id, id)`. Egy HU-ban csak egy tulajdonos készlete lehet.
+5. **Tulajdonosi elkülönítés:** minden tulajdonoshoz kötött táblában `owner_id NOT NULL`, és összetett idegen kulcs, pl. `(owner_id, item_id) → items(owner_id, id)`. Egy HU-ban és egy tárhelyen csak egy tulajdonos készlete lehet; a tárhely aktuális tulajdonosa a `locations.owner_id` (üres helynél `NULL`), a készletsor pedig összetett idegen kulccsal kötődik hozzá: `(owner_id, location_id) → locations(owner_id, id)`. A cikk tárolóhelyét külön hozzárendelés tárolja, `UNIQUE (owner_id, item_id)` kulccsal.
 6. **Változtathatatlan napló:** a `stock_movements` és az `audit_log` csak bővíthető; javítás ellentétes mozgással. Az alkalmazás DB-felhasználójának nincs `UPDATE`/`DELETE` joga rajtuk (ezért táblaszintű `GRANT` kell).
 7. **Egyeztethetőség:** a készlet mindig egyenlő a mozgások előjeles összegével. Ezt teszt ellenőrzi.
-8. **Mennyiség:** egész szám alapegységben, soha nem `float`.
+8. **Mennyiség:** egész darabszám, soha nem `float`.
 9. **NULL az egyedi kulcsban:** a MySQL több `NULL`-t is enged `UNIQUE` kulcsban, ezért opcionális kulcsmezőhöz (pl. HU) generált, nem `NULL` oszlop kell.
 10. **Ismételt kérés:** a mobil mozgáskérések egyedi `request_id`-t küldenek; ugyanaz az azonosító nem könyvelhet kétszer.
 
@@ -134,14 +134,22 @@ php tests/run.php [szűrő]          # tesztek (külön tesztadatbázison)
 - A backend és a frontend között a `docs/api.md` a szerződés.
 - Készletmozgást, jogosultságot vagy fájlinterfészt érintő változás csak zöld tesztekkel és `security-reviewer` átnézéssel kész.
 
+## Eldöntött kérdések
+
+- Nincs sarzs-, sorozatszám- és lejáratkövetés, és nincs FIFO: egy cikk darabjai felcserélhetők.
+- Eltérő tulajdonosok készlete mindig külön tárhelyen van, azonos cikkszám esetén is.
+- A tárolóhely nem tartozik tartósan egy tulajdonoshoz: az üres helyek szabadok, az első betárolás rendeli őket cikkhez. A cikk kivezetése és a hely kiürülése után a hely újra szabad.
+- Egy tulajdonos egy cikke egyszerre csak egy tárolóhelyen (`STORAGE`) lehet, így a tulajdonos és a cikk egyértelműen megadja a szedési helyet. A komissiózás alapja mindig vevői rendelés, ebből ismert a tulajdonos.
+- Minden cikk darabonként szerepel a készleten. A folyadék egysége a kiszerelés (flakon, hordó), cikkenként egyetlen kiszereléssel; mértékegység-átváltás nincs.
+
 ## Nyitott kérdések
 
-A zárójeles feltételezés érvényes, amíg nincs döntés; a döntés a `docs/` mappába és ide kerül.
+A zárójeles feltételezés érvényes, amíg nincs döntés; a döntés az előző szakaszba kerül.
 
 1. Milyen a bejövő és kimenő fájlok formátuma? (CSV, UTF-8, tulajdonosonként beállítható mezőleképezéssel)
 2. Ki üzemelteti az FTP-kiszolgálót? (az alkalmazás kliensként csatlakozik)
 3. A „secure FTP" SFTP vagy FTPS? (SFTP)
-4. Tárolható-e több tulajdonos készlete egy tárhelyen? (igen, külön készletsorokon)
-5. Kell-e sarzs, sorozatszám vagy FIFO? (FIFO a beérkezés szerint; sarzs és sorozatszám nincs)
-6. Milyen eszközzel szkennelnek? (billentyűzetként működő vonalkódolvasó, folyamatos hálózattal)
-7. Van-e tört mennyiségű cikk, pl. folyadék? (nincs)
+4. Milyen eszközzel szkennelnek? (billentyűzetként működő vonalkódolvasó, folyamatos hálózattal)
+5. Mi történik, ha a cikk nem fér el a tárolóhelyén? (a teljes készlet nagyobb helyre kerül, második hely nem nyitható)
+6. Lehet-e egy tárolóhelyen ugyanazon tulajdonos több cikke? (nem)
+7. Átmenetileg nullára fogyott, de aktív cikk megtartja-e a helyét? (igen, csak kivezetéskor szabadul fel)

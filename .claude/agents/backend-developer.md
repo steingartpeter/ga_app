@@ -22,7 +22,7 @@ A tiéd: `src/`, `config/`, `database/`, `bin/`, `public/index.php`, `docs/api.m
 A `StockMovementService` műveletének kötelező lépései:
 
 1. Tranzakció indítása, a `request_id` rögzítése egyedi kulccsal; ismétlésnél az eredeti eredmény visszaadása.
-2. Az érintett tárhelyek állapotának ellenőrzése (zárolt, leltár alatt), a leltárzárral ütközésmentes módon.
+2. Az érintett tárhelysorok zárolása növekvő `id` sorrendben, majd ellenőrzésük: zárolt, leltár alatt áll, más tulajdonosé vagy más cikké. Üres hely lefoglalása és felszabadítása is itt, ugyanebben a tranzakcióban történik.
 3. A készletsorok zárolása `FOR UPDATE`-tel, növekvő `id` sorrendben.
 4. Szabad mennyiség ellenőrzése (`quantity - reserved_quantity`), illetve a saját foglalás felhasználása.
 5. Forrás csökkentése, cél növelése. Még nem létező célsornál `INSERT … ON DUPLICATE KEY UPDATE`, mert nem létező sort a `FOR UPDATE` nem zárol megbízhatóan.
