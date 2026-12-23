@@ -1,0 +1,24 @@
+# Titkok és helyi beállítások
+/config/local.php
+.env
+.env.*
+*.pem
+*.key
+/.claude/settings.local.json
+/CLAUDE.local.md
+
+# Futásidejű adatok (partnerfájlok, naplók): csak a mappák .gitkeep fájlja verziózott
+/storage/**
+!/storage/**/
+!/storage/**/.gitkeep
+
+# Adatbázismentések
+*.sql.gz
+*.dump
+
+# Szerkesztő és rendszer
+.idea/
+.vscode/
+.DS_Store
+*.swp
+*~
