@@ -19,6 +19,7 @@ Több készlettulajdonos (megbízó) közös raktárban tárolt autóalkatrész-
 | Partner | `partner` | A tulajdonos vevője vagy rendelésbeadója. |
 | Fuvarozó | `carrier` | A szállítást végző partner, ő kapja a HU-adatfájlt. |
 | Cikk | `item` | Alkatrész; a cikkszám tulajdonosonként egyedi. |
+| Összerendelés | `location_assignment` | Egy tulajdonos egy cikkének és a standard tárhelyének tartós kapcsolata, készlettől függetlenül. |
 | Tárhely | `location` | Vonalkódos raktári hely, típussal (`RECEIVING`, `STORAGE`, `PACKING`, `SHIPPING`, `BLOCKED`). |
 | Készlet | `stock` | Aktuális mennyiség tulajdonos + cikk + tárhely + HU + állapot szerint. |
 | Készletmozgás | `stock_movement` | Megváltoztathatatlan naplósor minden készletváltozásról. |
@@ -31,7 +32,7 @@ Több készlettulajdonos (megbízó) közös raktárban tárolt autóalkatrész-
 3. **Rendelés:** a partner FTP-fájlban adja be → validálás → foglalás → időzített komissiózás a kért szállítási idő szerint.
 4. **Komissiózás:** kigyűjtés → `PACKING`. A hiányt jelölni kell, csendben részteljesíteni tilos.
 5. **Csomagolás, kiszállítás:** HU létrehozása → tartalom rögzítése → feladás → HU-adatfájl a fuvarozónak SFTP-n.
-6. **Belső mozgatás:** áthelyezés és zárolás/feloldás, a be- és kiszállítástól függetlenül.
+6. **Belső mozgatás:** áthelyezés és zárolás/feloldás, a be- és kiszállítástól függetlenül. Az áthelyezés kétlépéses: elindítás, majd a fizikai mozgatás után a raktári dolgozó igazolása.
 7. **Leltár:** kijelölés → vakszámlálás → eltérés → jóváhagyás → korrekciós mozgás. A számláló nem hagyhatja jóvá a saját eltérését. Számlálás alatt a tárhely mozgatásra zárolt.
 8. **Riportok:** legalább készlet, mozgásnapló, be- és kiszállítás, leltáreltérés, interfészhibák.
 
@@ -44,6 +45,7 @@ Rendelés állapotai: `RECEIVED → ALLOCATED → RELEASED → PICKING → PICKE
 | `admin` | Felhasználók, törzsadatok, interfészek beállítása |
 | `warehouse_manager` | Minden tulajdonos készlete, hullámindítás, leltárjóváhagyás |
 | `warehouse_worker` | Mobil felület: a raktári feladatok végrehajtása |
+| `trouble_shooter` | Kivételek kezelése: fizikailag nem elvégezhető mozgás igazolása, áthelyezés indítása, cikk–tárhely összerendelés felbontása |
 | `owner_user` | Csak a hozzárendelt tulajdonos(ok) adatai, olvasás és riport |
 | `auditor` | Napló és riportok, csak olvasás |
 
@@ -80,7 +82,7 @@ Hívási irány: Controller → Service → Repository → PDO. SQL csak Reposit
 2. **Egy tranzakció:** a készletváltozás, a `stock_movements` sor és a kapcsolódó feladat állapota együtt véglegesül, vagy együtt gördül vissza.
 3. **Zárolás:** `SELECT … FOR UPDATE` előbb az érintett tárhelyekre, majd a készletsorokra, mindkettőnél növekvő `id` sorrendben; az ellenőrzés a zárolás után történik. Deadlock (1213) és lock timeout (1205) esetén teljes `ROLLBACK`, majd legfeljebb 3 próbálkozás.
 4. **Nincs negatív készlet:** ellenőrzés a service-ben, és `CHECK (quantity >= 0)`, `CHECK (reserved_quantity BETWEEN 0 AND quantity)` az adatbázisban.
-5. **Tulajdonosi elkülönítés:** minden tulajdonoshoz kötött táblában `owner_id NOT NULL`, és összetett idegen kulcs, pl. `(owner_id, item_id) → items(owner_id, id)`. Egy HU-ban és egy tárhelyen csak egy tulajdonos készlete lehet; a tárhely aktuális tulajdonosa a `locations.owner_id` (üres helynél `NULL`), a készletsor pedig összetett idegen kulccsal kötődik hozzá: `(owner_id, location_id) → locations(owner_id, id)`. A cikk tárolóhelyét külön hozzárendelés tárolja, `UNIQUE (owner_id, item_id)` kulccsal.
+5. **Tulajdonosi elkülönítés:** minden tulajdonoshoz kötött táblában `owner_id NOT NULL`, és összetett idegen kulcs, pl. `(owner_id, item_id) → items(owner_id, id)`. Egy HU-ban és egy tárhelyen csak egy tulajdonos készlete lehet; a tárhely aktuális tulajdonosa a `locations.owner_id` (összerendelés és készlet nélküli helynél `NULL`), a készletsor pedig összetett idegen kulccsal kötődik hozzá: `(owner_id, location_id) → locations(owner_id, id)`. A standard tárhelyeket a `location_assignments` tábla rendeli cikkhez, `UNIQUE (owner_id, item_id)` és `UNIQUE (location_id)` kulccsal.
 6. **Változtathatatlan napló:** a `stock_movements` és az `audit_log` csak bővíthető; javítás ellentétes mozgással. Az alkalmazás DB-felhasználójának nincs `UPDATE`/`DELETE` joga rajtuk (ezért táblaszintű `GRANT` kell).
 7. **Egyeztethetőség:** a készlet mindig egyenlő a mozgások előjeles összegével. Ezt teszt ellenőrzi.
 8. **Mennyiség:** egész darabszám, soha nem `float`.
@@ -138,8 +140,9 @@ php tests/run.php [szűrő]          # tesztek (külön tesztadatbázison)
 
 - Nincs sarzs-, sorozatszám- és lejáratkövetés, és nincs FIFO: egy cikk darabjai felcserélhetők.
 - Eltérő tulajdonosok készlete mindig külön tárhelyen van, azonos cikkszám esetén is.
-- A tárolóhely nem tartozik tartósan egy tulajdonoshoz: az üres helyek szabadok, az első betárolás rendeli őket cikkhez. A cikk kivezetése és a hely kiürülése után a hely újra szabad.
-- Egy tulajdonos egy cikke egyszerre csak egy tárolóhelyen (`STORAGE`) lehet, így a tulajdonos és a cikk egyértelműen megadja a szedési helyet. A komissiózás alapja mindig vevői rendelés, ebből ismert a tulajdonos.
+- Standard tárhely (`STORAGE`) az, ahová készletre venni és ahonnan komissiózni lehet. Itt a tulajdonos–cikk–tárhely hármas egyedi: egy cikknek egy helye van, egy helyen egy cikk áll. A tulajdonos és a cikk így megadja a szedési helyet; a komissiózás alapja mindig vevői rendelés.
+- A szabad helyet az első betárolás rendeli a cikkhez. Az összerendelés nulla készletnél is megmarad, amíg a cikket ki nem vezetik a beszerzési és értékesítési láncból; addig más cikk, vagy más tulajdonos azonos cikke nem kerülhet oda. Felbontani a `trouble_shooter` tudja, az adminisztráció jelzése alapján.
+- **Ha a cikk nem fér el a helyén:** a dolgozó jelzi → a `trouble_shooter` a rendszerben leigazolja a fizikailag lehetetlen betárolást → a teljessé vált készletre áthelyezést indít egy elég nagy szabad helyre → a dolgozó átviszi az árut, és igazolással befejezi az áthelyezést. Második tárhely nem nyitható.
 - Minden cikk darabonként szerepel a készleten. A folyadék egysége a kiszerelés (flakon, hordó), cikkenként egyetlen kiszereléssel; mértékegység-átváltás nincs.
 
 ## Nyitott kérdések
@@ -150,6 +153,3 @@ A zárójeles feltételezés érvényes, amíg nincs döntés; a döntés az el�
 2. Ki üzemelteti az FTP-kiszolgálót? (az alkalmazás kliensként csatlakozik)
 3. A „secure FTP" SFTP vagy FTPS? (SFTP)
 4. Milyen eszközzel szkennelnek? (billentyűzetként működő vonalkódolvasó, folyamatos hálózattal)
-5. Mi történik, ha a cikk nem fér el a tárolóhelyén? (a teljes készlet nagyobb helyre kerül, második hely nem nyitható)
-6. Lehet-e egy tárolóhelyen ugyanazon tulajdonos több cikke? (nem)
-7. Átmenetileg nullára fogyott, de aktív cikk megtartja-e a helyét? (igen, csak kivezetéskor szabadul fel)
