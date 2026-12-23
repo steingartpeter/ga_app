@@ -1,5 +1,7 @@
 # Titkok és helyi beállítások
 /config/local.php
+/config/local.*.php
+!/config/local.example.php
 .env
 .env.*
 *.pem
