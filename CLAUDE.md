@@ -20,15 +20,15 @@ Több készlettulajdonos (megbízó) közös raktárban tárolt autóalkatrész-
 | Fuvarozó | `carrier` | A szállítást végző partner, ő kapja a HU-adatfájlt. |
 | Cikk | `item` | Alkatrész; a cikkszám tulajdonosonként egyedi. |
 | Összerendelés | `location_assignment` | Egy tulajdonos egy cikkének és a standard tárhelyének tartós kapcsolata, készlettől függetlenül. |
-| Tárhely | `location` | Vonalkódos raktári hely, típussal (`RECEIVING`, `STORAGE`, `PACKING`, `SHIPPING`, `BLOCKED`). |
+| Tárhely | `location` | Vonalkódos raktári hely, típussal (`RECEIVING`, `NEW_PART`, `STORAGE`, `PACKING`, `SHIPPING`, `BLOCKED`). |
 | Készlet | `stock` | Aktuális mennyiség tulajdonos + cikk + tárhely + HU + állapot szerint. |
 | Készletmozgás | `stock_movement` | Megváltoztathatatlan naplósor minden készletváltozásról. |
 | Handling unit | `handling_unit` (HU) | Azonosított szállítási egység (doboz, raklap). |
 
 ## Üzleti folyamatok
 
-1. **Beérkeztetés:** FTP-fájl → validálás → szállítmány-avizó → tényleges átvétel `RECEIVING` helyre. Az eltérést rögzíteni kell. A fájl feldolgozása önmagában nem hoz létre készletet, csak az átvétel.
-2. **Betárolás:** `RECEIVING` → `STORAGE`, a cikk és a tárhely szkennelésével.
+1. **Beérkeztetés:** FTP-fájl → validálás → szállítmány-avizó → kolli átvétele → tételek készletre vétele `RECEIVING` helyre. Az eltérést rögzíteni kell. A fájl feldolgozása önmagában nem hoz létre készletet, csak a tételek készletre vétele.
+2. **Betárolás:** `RECEIVING` → `STORAGE`, a cikk és a tárhely szkennelésével. Standard tárhely nélküli cikk: `RECEIVING` → `NEW_PART` → `STORAGE`.
 3. **Rendelés:** a partner FTP-fájlban adja be → validálás → foglalás → időzített komissiózás a kért szállítási idő szerint.
 4. **Komissiózás:** kigyűjtés → `PACKING`. A hiányt jelölni kell, csendben részteljesíteni tilos.
 5. **Csomagolás, kiszállítás:** HU létrehozása → tartalom rögzítése → feladás → HU-adatfájl a fuvarozónak SFTP-n.
@@ -45,7 +45,9 @@ Rendelés állapotai: `RECEIVED → ALLOCATED → RELEASED → PICKING → PICKE
 | `admin` | Felhasználók, törzsadatok, interfészek beállítása |
 | `warehouse_manager` | Minden tulajdonos készlete, hullámindítás, áthelyezés indítása, selejtezés, leltárjóváhagyás |
 | `warehouse_worker` | Mobil felület: a raktári feladatok végrehajtása |
-| `trouble_shooter` | Kivételek kezelése: fizikailag nem elvégezhető mozgás igazolása, áthelyezés indítása, cikk–tárhely összerendelés felbontása |
+| `trouble_shooter` | Kivételek kezelése: fizikailag nem elvégezhető mozgás igazolása, áthelyezés indítása, új cikk méreteinek felvétele és standard helyének kijelölése, cikk–tárhely összerendelés felbontása |
+| `purchaser` | A hozzárendelt tulajdonosok cikkeinek kezelése; egy beszerzőhöz több tulajdonos, egy tulajdonoshoz több beszerző tartozhat |
+| `purchasing_manager` | Minden tulajdonos cikkeinek kezelése |
 | `owner_user` | Csak a hozzárendelt tulajdonos(ok) adatai, olvasás és riport |
 | `auditor` | Napló és riportok, csak olvasás |
 
@@ -92,9 +94,9 @@ Hívási irány: Controller → Service → Repository → PDO. SQL csak Reposit
 ## Fájlinterfészek (kötelező)
 
 - Csak teljesen feltöltött fájl dolgozható fel (átnevezési konvenció vagy stabil méret). Útja: `inbound → processing → archive | error`.
-- Duplikációvédelem kétszer: a fájl SHA-256 lenyomata és az üzleti kulcs (tulajdonos + külső bizonylatszám).
+- Duplikációvédelem kétszer: a fájl SHA-256 lenyomata és az üzleti kulcs (szállítmánynál feladó + számlaszám, egyébként tulajdonos + külső bizonylatszám).
 - Hibás fájl semmit nem könyvel részlegesen; a hiba sor- és mezőszinten naplózott, a felületen látható és újraindítható.
-- A tulajdonost a csatorna konfigurációja adja, a fájl tartalma csak megerősítheti.
+- Bejövő szállítmányfájlban (egy fájl egy kamion) több tulajdonos cikke is lehet; a tétel tulajdonosát a cikkszám azonosítója jelöli. Csak a csatornán engedélyezett tulajdonos fogadható el, különben a teljes fájl hibás.
 - Kimenő fájl outbox táblán át megy: a tranzakció csak sort ír, a küldést külön CLI-folyamat végzi. Tranzakció alatt tilos a hálózati művelet.
 - SFTP-nél kötelező a kiszolgálókulcs, FTPS-nél a tanúsítvány ellenőrzése. A küldés ideiglenes néven, majd átnevezéssel történik.
 - A cron-folyamatok zárral védettek a párhuzamos futás ellen.
@@ -141,15 +143,15 @@ php tests/run.php [szűrő]          # tesztek (külön tesztadatbázison)
 - Nincs sarzs-, sorozatszám- és lejáratkövetés, és nincs FIFO: egy cikk darabjai felcserélhetők.
 - Eltérő tulajdonosok készlete mindig külön tárhelyen van, azonos cikkszám esetén is.
 - Standard tárhely (`STORAGE`) az, ahová készletre venni és ahonnan komissiózni lehet. Itt a tulajdonos–cikk–tárhely hármas egyedi: egy cikknek egy helye van, egy helyen egy cikk áll. A tulajdonos és a cikk így megadja a szedési helyet; a komissiózás alapja mindig vevői rendelés.
-- A szabad helyet az első betárolás rendeli a cikkhez. Az összerendelés nulla készletnél is megmarad, amíg a cikket ki nem vezetik a beszerzési és értékesítési láncból; addig más cikk, vagy más tulajdonos azonos cikke nem kerülhet oda. Felbontani a `trouble_shooter` tudja, az adminisztráció jelzése alapján.
+- Standard tárhely nélküli cikk áruja a `NEW_PART` zónába kerül; a `trouble_shooter` felveszi a méreteit, és szabad helyet rendel hozzá. Az összerendelés nulla készletnél is megmarad, amíg a cikket ki nem vezetik a beszerzési és értékesítési láncból; addig más cikk, vagy más tulajdonos azonos cikke nem kerülhet oda. Felbontani a `trouble_shooter` tudja, az adminisztráció jelzése alapján.
 - **Ha a cikk nem fér el a helyén:** a dolgozó jelzi → a `trouble_shooter` a rendszerben leigazolja a fizikailag lehetetlen betárolást → a teljessé vált készletre áthelyezést indít egy elég nagy szabad helyre → a dolgozó átviszi az árut, és igazolással befejezi az áthelyezést. Második tárhely nem nyitható.
 - A cikk életciklusa: `ACTIVE → PHASING_OUT → DISCONTINUED`. Kifutó cikkre új avizó nem fogadható, a maradék eladható.
 - Áthelyezést a `trouble_shooter` és a `warehouse_manager` indíthat. A készlet, a foglalás és az összerendelés az igazoláskor kerül át; addig a forráshelyről nem lehet szedni.
 - Nyitott „nem fér el" jelzés a cikk minden további mozgását blokkolja a lezárásáig (a megkezdett szedés befejezhető).
 - Minden raktári szerepkör olvashatja az összes készletet; az `owner_user` csak a saját tulajdonosaiét.
 - A cikkszám betűi létrehozáskor nagybetűssé alakulnak, felületen és importnál is.
-- Zárolt áru selejtezése `warehouse_manager` joggal, kötelező indokkal. Méretadatot nem tartunk nyilván.
-- Az alapmodulok részletes szabályai: `docs/spec-01-alapmodulok.md`. Az ezeknél újabb, még át nem vezetett döntések: `docs/dontesek.md`.
+- Zárolt áru selejtezése `warehouse_manager` joggal, kötelező indokkal. A cikkek méretét és súlyát tároljuk, a tárhelyekét nem.
+- Az alapmodulok részletes szabályai: `docs/spec-01-alapmodulok.md`, a beérkeztetésé: `docs/spec-02-beerkeztetes.md`. Az ezeknél újabb, még át nem vezetett döntések: `docs/dontesek.md`.
 - Minden cikk darabonként szerepel a készleten. A folyadék egysége a kiszerelés (flakon, hordó), cikkenként egyetlen kiszereléssel; mértékegység-átváltás nincs.
 
 ## Nyitott kérdések

@@ -2,6 +2,15 @@
 
 Döntés dátuma: 2026-12-23. Az itt szereplő pontok erősebbek a régebbi specifikációknál. Átvezetés után a pont innen törlendő.
 
+## Beérkeztetés, új cikk, beszerzők (2026-12-24)
+
+A `CLAUDE.md`, a `spec-01` és a `spec-02` már tartalmazza. A séma és a már kész betárolási kód még a régi szabályt követi, ezeket a beérkeztetési modullal együtt kell átvezetni:
+
+- **Tulajdonos a fájlban:** egy kamion fájljában több tulajdonos cikke lehet, a tulajdonost a cikkszám azonosítója jelöli. Felváltja azt a szabályt, hogy a tulajdonost a csatorna adja. A csatornán engedélyezett tulajdonosok listája korlátoz.
+- **Első elhelyezés:** standard hely nélküli cikk `NEW_PART` helyre kerül, a standard helyet a `trouble_shooter` jelöli ki. Felváltja azt a szabályt, hogy a szabad helyet az első betárolás rendeli a cikkhez.
+- **Méretek:** a cikk méreteit és súlyát tároljuk, a tárhelyekét nem. Felváltja a „méretadatot nem tartunk nyilván” döntést.
+- **Új szerepkörök:** `purchaser` és `purchasing_manager`.
+
 ## Leltár (későbbi modul)
 
 - **Éves leltár:** a teljes raktárra szól. Megkezdése előtt minden készletmozgást le kell zárni, és minden raktárhelyet leltári blokkal kell ellátni.

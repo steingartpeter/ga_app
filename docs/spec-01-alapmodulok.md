@@ -33,10 +33,13 @@ A kód jogosultságot vizsgál, nem szerepkörnevet; az alapértelmezés a tilt�
 
 | Művelet | Jogosultság | Szerepkör | Forrás |
 |---|---|---|---|
-| Tulajdonos, cikk, tárhely karbantartása, cikk kivezetése | `owner.manage`, `item.manage`, `location.manage` | `admin` | K |
+| Tulajdonos, tárhely karbantartása | `owner.manage`, `location.manage` | `admin` | K |
+| Cikk létrehozása, karbantartása, kivezetése, a hozzárendelt tulajdonosoknál | `item.manage` | `purchaser` | K; a kivezetés J |
+| Ugyanez minden tulajdonosnál | `item.manage_all` | `purchasing_manager`, `admin` | K; a kivezetés J |
 | Áru átvétele | `receipt.confirm` | `warehouse_worker`, `trouble_shooter`, `warehouse_manager`, `admin` | K |
 | Betárolás; „nem fér el” jelzése | `putaway.confirm`, `putaway.report` | `warehouse_worker`, `trouble_shooter`, `warehouse_manager`, `admin` | K |
 | Lehetetlen betárolás igazolása | `putaway.resolve` | `trouble_shooter` | K |
+| Új cikk méreteinek rögzítése, standard hely kijelölése (3.8) | `assignment.create` | `trouble_shooter` | K |
 | Áthelyezés indítása | `transfer.start` | `trouble_shooter`, `warehouse_manager` | K |
 | Áthelyezés célhelyének módosítása, lemondása | `transfer.manage` | `trouble_shooter`, `warehouse_manager` | K |
 | Áthelyezés végrehajtása és igazolása | `transfer.confirm` | `warehouse_worker` | K |
@@ -45,8 +48,10 @@ A kód jogosultságot vizsgál, nem szerepkörnevet; az alapértelmezés a tilt�
 | Zárolás és feloldás igazolása | `transfer.confirm` vagy `stock.block` | `warehouse_worker`, `trouble_shooter`, `warehouse_manager` | K |
 | Foglalás és oldása | `stock.reserve`, szerepkörhöz nem rendelhető | Csak az automatikus rendelésfeldolgozás | K |
 | Selejtezés | `stock.scrap` | `warehouse_manager` | J |
-| Olvasás, saját tulajdonosra szűrve | `stock.view` | `owner_user` | K |
-| Olvasás, minden tulajdonosra | `stock.view_all` | `admin`, `warehouse_manager`, `warehouse_worker`, `trouble_shooter`, `auditor` | K |
+| Olvasás, a hozzárendelt tulajdonosokra szűrve | `stock.view` | `owner_user`, `purchaser` | K; a `purchaser` J |
+| Olvasás, minden tulajdonosra | `stock.view_all` | `admin`, `warehouse_manager`, `warehouse_worker`, `trouble_shooter`, `auditor`, `purchasing_manager` | K; a `purchasing_manager` J |
+
+**Beszerzők [K].** Egy beszerzőhöz több tulajdonos, egy tulajdonoshoz több beszerző tartozhat, így a helyettesítés megoldható. A `purchasing_manager` minden tulajdonos cikkét kezelheti. A hozzárendelést az `admin` végzi, a meglévő `user_owners` táblában **[J]**.
 
 ## 3. Folyamat
 
@@ -65,13 +70,12 @@ A kód jogosultságot vizsgál, nem szerepkörnevet; az alapértelmezés a tilt�
 | Eset | Rendszerválasz | Készlethatás az igazoláskor |
 |---|---|---|
 | Van összerendelés | Kiírja a standard helyet, csak azt fogadja el. | `PUTAWAY`: `RECEIVING` −n, standard hely +n; foglalás nem változik |
-| Nincs összerendelés (első betárolás) | A dolgozó szabad helyet szkennel. | Ugyanez, és ugyanabban a tranzakcióban létrejön az összerendelés, a `locations.owner_id` pedig kitöltődik |
+| Nincs összerendelés | Csak `NEW_PART` helyet fogad el, lásd 3.8 **[K]** | `PUTAWAY`: `RECEIVING` −n, `NEW_PART` hely +n; összerendelés nem jön létre |
 | Nem fér el a standard helyen | „Nem fér el” jelzés, lásd 3.3. | Nincs |
 | A cikknek nyitott „nem fér el” jelzése vagy teljes áthelyezése van | Elutasítás: a betárolás az áthelyezés végéig vár. | Nincs |
 
 - A helyszkennelés csak előzetes ellenőrzés, a döntés az igazoló tranzakcióban születik **[J]**.
 - Részleges betárolás megengedett: ami elfér, valós mennyiségként könyvelhető, a maradékra jelzés adható **[J]**.
-- Ha az első betárolásnál a kiválasztott hely kicsi, a dolgozó másik szabad helyet választ. Trouble shooter csak akkor kell, ha nincs megfelelő szabad hely **[J]**.
 - Megszakításkor nincs könyvelés: a készlet a `RECEIVING` helyen marad.
 
 ### 3.3 Trouble shooter: a cikk nem fér el a helyén
@@ -165,10 +169,10 @@ Az indítástól a forráshelyen a mennyiség nem változhat, csak a foglalt men
 
 | Helyzet | Eredmény |
 |---|---|
-| Két dolgozó, két cikk, ugyanaz a szabad hely | Az első igazolás nyer. A második hibaüzenetet kap („A tárhely időközben foglalt lett”), nincs könyvelése, másik helyet választ |
-| Két dolgozó, ugyanaz a cikk, első betárolás két helyre | Az első igazolás hozza létre az összerendelést. A második üzenete: „A cikk helye: L1”. A rendszer nem könyvel magától L1-re: a dolgozó odaviszi az árut, és ott szkennel. Ha nem fér el, a 3.3 lép életbe |
+| Két trouble shooter, két cikk, ugyanaz a szabad hely | Az első igazolás nyer. A második hibaüzenetet kap („A tárhely időközben foglalt lett”), nincs könyvelése, másik helyet választ |
+| Két trouble shooter, ugyanaz az új cikk, két hely | Az első igazolás hozza létre az összerendelést, a második elutasítva. Üzenete: „A cikk helye: L1” |
 | Két dolgozó, ugyanaz a cikk, ugyanaz a hely | Mindkettő sikeres, a mennyiségek összeadódnak |
-| Betárolás és áthelyezés-indítás ugyanarra a szabad helyre | A tárhelysor zárolása sorba állítja őket, a második elutasítva |
+| Helykijelölés és áthelyezés-indítás ugyanarra a szabad helyre | A tárhelysor zárolása sorba állítja őket, a második elutasítva |
 | Két igazolás ugyanarra az áthelyezésre | A második elutasítva: a feladat már lezárt |
 | Ugyanaz a `request_id` ismét | Nincs új könyvelés, a válasz az eredeti eredmény |
 
@@ -179,14 +183,14 @@ A végső védelem a két egyedi kulcs a `location_assignments` táblán **[K]**
 **[K]** Az összerendelés nulla készletnél is megmarad a kivezetésig, és a trouble shooter bontja fel az adminisztráció jelzésére.
 **[J]** A kivezetés kétfokozatú, hogy a maradék készlet még eladható legyen.
 
-1. Az admin `PHASING_OUT` állapotba teszi a cikket: új avizó nem fogadható, a készlet eladható.
-2. Ha a feltételek teljesülnek, az admin `DISCONTINUED` állapotot állít be. Ez az adminisztráció jelzése: a cikk megjelenik a trouble shooter „Felbontásra vár” listáján.
+1. A cikk kezelésére jogosult felhasználó `PHASING_OUT` állapotba teszi a cikket: új avizó nem fogadható, a készlet eladható.
+2. Ha a feltételek teljesülnek, a jogosult `DISCONTINUED` állapotot állít be. Ez az adminisztráció jelzése: a cikk megjelenik a trouble shooter „Felbontásra vár” listáján.
 3. A trouble shooter a helyszínen ellenőrzi, hogy a hely üres, majd a szkennelésével felbontja az összerendelést.
 
 | Feltétel | `DISCONTINUED` beállítása | Felbontás |
 |---|---|---|
 | A cikk `DISCONTINUED` állapotú | – | kötelező |
-| Nulla készlet `STORAGE`, `RECEIVING`, `PACKING` és `SHIPPING` helyen | kötelező | kötelező |
+| Nulla készlet `STORAGE`, `RECEIVING`, `NEW_PART`, `PACKING` és `SHIPPING` helyen | kötelező | kötelező |
 | Nincs nyitott avizó és rendelés | kötelező | kötelező |
 | Nincs nyitott jelzés, áthelyezés, szedés vagy leltár a cikkre és a helyre | kötelező | kötelező |
 | Nulla készlet `BLOCKED` helyen | nem feltétel | nem feltétel |
@@ -198,7 +202,7 @@ A végső védelem a két egyedi kulcs a `location_assignments` táblán **[K]**
 | Kivezetés alatt álló cikkből van készlet | Eladható és szedhető. A `DISCONTINUED` beállítása elutasítva, a hibaüzenet felsorolja az akadályokat |
 | `PHASING_OUT` előtt befogadott avizóra érkezik áru | Szabályos átvétel és betárolás |
 | Kivezetett cikkből, vagy `PHASING_OUT` alatt avizó nélkül érkezik áru | Átvétel `ON_HOLD` állapottal `RECEIVING` helyre, majd `BLOCKED` helyre. Nem foglalható, és új összerendelést nem hoz létre |
-| A cikket újra forgalmazzák | `ACTIVE` állapot. A meglévő összerendelés érvényes; ha már felbontották, az első betárolás ad új helyet |
+| A cikket újra forgalmazzák | `ACTIVE` állapot. A meglévő összerendelés érvényes; ha már felbontották, a cikk a 3.8 szerint kap új helyet |
 | A hely a rendszerben üres, fizikailag nem | Nincs felbontás, leltárkérés készül |
 
 ### 3.7 Sérült és zárolt áru
@@ -218,8 +222,26 @@ A végső védelem a két egyedi kulcs a `location_assignments` táblán **[K]**
 - Csak szabad mennyiség zárolható. Ha a sérült darabok foglaltak, előbb a rendelési modul oldja a foglalást és jelöli a hiányt.
 - Átvételkor észlelt sérülésnél az áru `DAMAGED` állapottal kerül `RECEIVING` helyre, onnan csak `BLOCKED` helyre vihető.
 - Ha feloldáskor az áru nem fér el a standard helyen, a `BLOCKED` helyen marad. Előbb a standard hely készletét kell nagyobb helyre áthelyezni (3.4), utána oldható fel.
-- Összerendelés nélküli `ACTIVE` cikknél a feloldás első betárolásként működik. `DISCONTINUED` cikk nem oldható fel.
+- Összerendelés nélküli `ACTIVE` cikknél a feloldás célja `NEW_PART` hely, onnan a 3.8 szerint folytatódik. `DISCONTINUED` cikk nem oldható fel.
 - Ha egy hely teljes készletét kell megállítani, a tárhely `LOCKED` állapotot kap, az áru a helyén marad.
+
+### 3.8 Új cikk első elhelyezése
+
+A folyamat **[K]**, a részletszabályok **[J]**. Minden olyan cikkre érvényes, amelynek nincs standard tárhelye, tehát arra is, amelyikét korábban felbontották **[K]**.
+
+| # | Ki, mit tesz | Mozgás | Hatás |
+|---|---|---|---|
+| 1 | A dolgozó az átvett árut `NEW_PART` helyre viszi és igazolja | `PUTAWAY`, `RECEIVING` → `NEW_PART` | Az áru fizikailag a trouble shooterekhez kerül |
+| 2 | A trouble shooter felveszi a darab hosszát, szélességét, magasságát és súlyát | nincs | Az adat a cikknél tárolódik **[K]** |
+| 3 | A trouble shooter kiválaszt egy szabad standard helyet, odaviszi az árut, és a hely szkennelésével igazol | `PUTAWAY`, `NEW_PART` → `STORAGE` | Ugyanabban a tranzakcióban létrejön az összerendelés; a cikk ettől kezdve foglalható és szedhető |
+
+- A méretek a 3. lépés előtt kötelezők: egész milliméter és gramm, nullánál nagyobb érték. A rendszer a méretből nem ajánl helyet és nem számol férőhelyet; a tárhelyek méretét nem tartjuk nyilván.
+- A 3. lépés az adott `NEW_PART` helyen álló teljes mennyiséget viszi. Ha a cikkből másik `NEW_PART` helyen is van, az utána szabályos betárolással a már kijelölt helyre kerül.
+- Ha a kijelölésig újabb szállítmány érkezik a cikkből, az is `NEW_PART` helyre megy.
+- `NEW_PART` helyen álló készlet nem foglalható. Egy helyen egy tulajdonos több cikke állhat, két tulajdonosé soha.
+- Ha nincs megfelelő szabad hely, az áru a `NEW_PART` helyen marad.
+- Az itt észlelt sérült áru zárolható, `NEW_PART` → `BLOCKED` mozgással.
+- `ON_HOLD` és `DAMAGED` áru nem kerül `NEW_PART` helyre, arra a 3.7 érvényes.
 
 ## 4. Állapotok és átmenetek
 
@@ -230,6 +252,7 @@ Az állapotok és nevek **[J]**; a tárhelytípusok **[K]**.
 | Típus | Összerendelés | Tartalom | Foglalható, szedhető |
 |---|---|---|---|
 | `RECEIVING` | nincs | Egy tulajdonos, több cikk, bármely állapot | nem |
+| `NEW_PART` **[K]** | nincs | Egy tulajdonos, több, standard hely nélküli cikk, csak `AVAILABLE` | nem |
 | `STORAGE` | egy cikk | Egy cikk, csak `AVAILABLE` | igen |
 | `PACKING`, `SHIPPING` | nincs | Egy tulajdonos, több cikk | nem |
 | `BLOCKED` | nincs | Egy tulajdonos, több cikk, `DAMAGED` vagy `ON_HOLD` | nem |
@@ -261,10 +284,10 @@ A tárhely típusa csak üres, összerendelés és nyitott feladat nélküli hel
 | Típus | Honnan → hová | Foglalás | Modul |
 |---|---|---|---|
 | `RECEIPT` | – → `RECEIVING` | nincs | Beérkeztetés |
-| `PUTAWAY` | `RECEIVING` → `STORAGE` | változatlan | **ez** |
+| `PUTAWAY` | `RECEIVING` → `STORAGE` vagy `NEW_PART`; `NEW_PART` → `STORAGE` | változatlan | **ez** |
 | `TRANSFER` | `STORAGE` → `STORAGE` | vele mozog | **ez** |
-| `BLOCK` | `STORAGE`, `RECEIVING` → `BLOCKED` | a feladat foglalása megszűnik | **ez** |
-| `UNBLOCK` | `BLOCKED` → `STORAGE` | a feladat foglalása megszűnik | **ez** |
+| `BLOCK` | `STORAGE`, `RECEIVING`, `NEW_PART` → `BLOCKED` | a feladat foglalása megszűnik | **ez** |
+| `UNBLOCK` | `BLOCKED` → `STORAGE`; összerendelés nélküli cikknél `NEW_PART` | a feladat foglalása megszűnik | **ez** |
 | `SCRAP` | `BLOCKED` → – | nincs | **ez** |
 | `REVERSAL` | az eredeti fordítottja, hivatkozással | az eset szerint | **ez** |
 | `PICK` | `STORAGE` → `PACKING` | csökken | Komissiózás |
@@ -278,7 +301,7 @@ A `PACKING` → `SHIPPING` mozgás típusát a kiszállítási specifikáció ha
 | Entitás | Kötelező adatok | Egyediség és szabály |
 |---|---|---|
 | Tulajdonos | kód, név, állapot | A kód egyedi |
-| Cikk | tulajdonos, cikkszám, megnevezés, állapot; opcionális vonalkód | Tulajdonos + cikkszám **[K]**, kis- és nagybetűtől függetlenül; a cikkszám betűi létrehozáskor nagybetűssé alakulnak **[K]**; tulajdonos + vonalkód **[J]** |
+| Cikk | tulajdonos, cikkszám, megnevezés, állapot; opcionális vonalkód; hossz, szélesség, magasság (mm) és súly (g), a standard hely kijelöléséig üres lehet | Tulajdonos + cikkszám **[K]**, kis- és nagybetűtől függetlenül; a cikkszám betűi létrehozáskor nagybetűssé alakulnak **[K]**; tulajdonos + vonalkód **[J]** |
 | Tárhely | vonalkód, típus, állapot; tulajdonos lehet `NULL` | A vonalkód az egész raktárban egyedi |
 | Összerendelés | tulajdonos, cikk, tárhely, létrehozó, időpont | Tulajdonos + cikk; tárhely **[K]**. Csak `STORAGE` helyre |
 | Készlet | tulajdonos, cikk, tárhely, HU, állapot, mennyiség, foglalt mennyiség | A teljes kulcs egyedi, üres HU esetén is **[K]** |
@@ -302,7 +325,7 @@ A korábbi szakaszokban részletezett esetek itt nem ismétlődnek. **[J]**
 | Eset | Kezelés |
 |---|---|
 | Átvételi többlet vagy hiány | A tényleges mennyiség könyvelődik, az eltérést a beérkeztetési modul rögzíti |
-| Ismeretlen cikk átvételkor | Nem könyvelhető, amíg az admin fel nem veszi a cikket. Az áru fizikailag elkülönítve vár |
+| Ismeretlen cikk átvételkor | Nem könyvelhető, amíg a beszerző létre nem hozza a cikket. Az áru fizikailag elkülönítve vár |
 | Rossz tárhely szkennelése | Elutasítás, a várt hely kiírásával, könyvelés nélkül |
 | Más tulajdonoshoz tartozó hely | Elutasítás: „A tárhely nem használható ehhez az áruhoz”. A másik tulajdonos neve nem jelenik meg |
 | `LOCKED`, `COUNTING` vagy `INACTIVE` célhely | Elutasítás az ok megnevezésével |
@@ -323,12 +346,19 @@ A korábbi szakaszokban részletezett esetek itt nem ismétlődnek. **[J]**
 
 **Betárolás**
 
-- **AC-05** Adott összerendelés nélküli cikk 10 darabbal az R helyen. Amikor a dolgozó szabad L1 helyre igazol, akkor R 0, L1 10 darab, létrejön az összerendelés és két naplósor (−10, +10) közös műveletazonosítóval.
+- **AC-05** Adott összerendelés nélküli cikk 10 darabbal az R helyen. Amikor a dolgozó N `NEW_PART` helyre igazol, akkor R 0, N 10 darab, összerendelés nem jön létre, és két naplósor (−10, +10) készül közös műveletazonosítóval; `STORAGE` helyre igazolva a kérés elutasítva.
 - **AC-06** Adott L1-hez rendelt cikk. Amikor a dolgozó L2-t szkennel, akkor a kérés elutasítva, és a válasz megnevezi L1-et.
-- **AC-07** Adott két cikk és egy szabad hely. Amikor két dolgozó egyszerre igazol oda, akkor pontosan egy sikerül, a másiknak nincs készlethatása.
-- **AC-08** Adott egy összerendelés nélküli cikk. Amikor két dolgozó egyszerre igazolja L1-re és L2-re, akkor egy összerendelés jön létre, a vesztes hely szabad marad, és a második válasz a nyertes helyet nevezi meg.
+- **AC-07** Adott két új cikk `NEW_PART` helyen és egy szabad standard hely. Amikor két trouble shooter egyszerre jelöli ki, akkor pontosan egy sikerül, a másiknak nincs készlethatása.
+- **AC-08** Adott egy összerendelés nélküli cikk két `NEW_PART` helyen. Amikor két trouble shooter egyszerre jelöli ki L1-et és L2-t, akkor egy összerendelés jön létre, a vesztes hely szabad marad, és a második válasz a nyertes helyet nevezi meg.
 - **AC-09** Adott egy sikeres betárolás. Amikor ugyanaz a `request_id` újra beérkezik, akkor a készlet nem változik, és a válasz az eredeti eredmény.
 - **AC-10** Adott nullára fogyott, `ACTIVE` cikk. Amikor új áru érkezik, akkor a rendszer az eredeti standard helyet írja elő.
+
+**Új cikk és beszerzők**
+
+- **AC-78** Adott egy új cikk 10 darabbal N `NEW_PART` helyen, rögzített méretekkel. Amikor a trouble shooter szabad L1 helyre igazol, akkor N 0, L1 10 darab, és ugyanabban a tranzakcióban létrejön az összerendelés; méretek nélkül a kérés elutasítva.
+- **AC-79** Adott egy `NEW_PART` helyen álló készlet. Amikor foglalnák, akkor a kérés elutasítva; ugyanígy, ha a `warehouse_worker` jelölne ki standard helyet, 403 a válasz.
+- **AC-80** Adott egy felbontott összerendelésű, újra `ACTIVE` cikk. Amikor áru érkezik belőle, akkor csak `NEW_PART` helyre tárolható be.
+- **AC-81** Adott T1-hez és T2-höz rendelt két beszerző. Amikor bármelyikük T1 vagy T2 cikkét módosítja, akkor sikerül; T3 cikkénél 404 a válasz. A `purchasing_manager` mindhárom tulajdonosnál sikerrel jár.
 
 **Trouble shooter**
 
@@ -379,7 +409,7 @@ A megrendelő 2026-12-23-án elfogadta a javaslatokat; ezek **[K]** értékűek.
 
 | # | Döntés |
 |---|---|
-| 1 | A cikkek és tárhelyek méretét nem tartjuk nyilván. A rendszer a szabad helyeket listázza, a megfelelőt a dolgozó vagy a trouble shooter választja ki. |
+| 1 | A tárhelyek méretét nem tartjuk nyilván, a cikkekét 2026-12-24-től igen (3.8). A rendszer a szabad helyeket listázza, a megfelelőt a trouble shooter választja ki. |
 | 2 | A 3.3 szerinti áthelyezés alatt a cikk szedése teljesen szünetel, az áthelyezési feladat elsőbbséget kap. |
 | 3 | A kivezetésnek van köztes, kifutó fokozata (`PHASING_OUT`): új avizó nem fogadható, a maradék eladható. |
 | 4 | A zárolt áru itt csak selejtezéssel távozhat, `warehouse_manager` joggal, kötelező indokkal. A tulajdonosnak való visszaküldés a kiszállítási specifikációba kerül. |
@@ -391,6 +421,8 @@ A megrendelő 2026-12-23-án elfogadta a javaslatokat; ezek **[K]** értékűek.
 | 10 | Átvételt és betárolást a raktári dolgozó és minden nála magasabb jogú szerepkör végezhet. |
 | 11 | A megkezdett, „nem fér el” jelzésből indult áthelyezés lemondásához a forráshelyet és az átvételi helyet is szkennelni kell. |
 | 12 | Leltározott (`COUNTING`) helyen álló készlet nem foglalható. |
+| 13 | Standard hely nélküli cikk a `NEW_PART` zónán át kap helyet, amelyet a trouble shooter jelöl ki (2026-12-24). |
+| 14 | A cikkeket a beszerzők kezelik a hozzájuk rendelt tulajdonosoknál, több a többhöz kapcsolattal; a `purchasing_manager` minden tulajdonosnál (2026-12-24). |
 
 ### Nem kért ötletek
 
