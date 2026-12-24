@@ -1,0 +1,145 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Domain\Stock;
+
+use App\Core\Repository;
+
+final class TransferTaskRepository extends Repository
+{
+    private const string SELECT = 'SELECT id, task_type, owner_id, item_id, source_location_id, target_location_id,
+            previous_target_location_id, source_stock_status, target_stock_status, quantity, status,
+            no_fit_report_id, putaway_operation_id, outstanding_location_id, outstanding_quantity, executor_id
+        FROM transfer_tasks';
+
+    public function find(int $id): ?TransferTask
+    {
+        $row = $this->row(self::SELECT . ' WHERE id = :id', ['id' => $id]);
+
+        return $row === null ? null : TransferTask::fromRow($row);
+    }
+
+    public function lock(int $id): ?TransferTask
+    {
+        $row = $this->row(self::SELECT . ' WHERE id = :id FOR UPDATE', ['id' => $id]);
+
+        return $row === null ? null : TransferTask::fromRow($row);
+    }
+
+    /** @return list<int> */
+    public function openIdsForItem(int $ownerId, int $itemId): array
+    {
+        return $this->ids(
+            "SELECT id FROM transfer_tasks
+             WHERE owner_id = :owner_id AND item_id = :item_id AND status IN ('PENDING', 'IN_PROGRESS')",
+            ['owner_id' => $ownerId, 'item_id' => $itemId],
+        );
+    }
+
+    /** @return list<int> a helyet bármilyen szerepben használó nyitott feladatok */
+    public function openIdsForLocation(int $locationId): array
+    {
+        return $this->ids(
+            "SELECT id FROM transfer_tasks
+             WHERE status IN ('PENDING', 'IN_PROGRESS')
+               AND (source_location_id = :source OR target_location_id = :target
+                    OR previous_target_location_id = :previous OR outstanding_location_id = :outstanding)
+             ORDER BY id",
+            [
+                'source' => $locationId,
+                'target' => $locationId,
+                'previous' => $locationId,
+                'outstanding' => $locationId,
+            ],
+        );
+    }
+
+    /** @param NoFitReport|null $report a kivételes betárolás jelzése, a könyvelt művelettel együtt */
+    public function add(
+        TaskType $type,
+        int $ownerId,
+        int $itemId,
+        int $sourceLocationId,
+        int $targetLocationId,
+        StockStatus $sourceStatus,
+        StockStatus $targetStatus,
+        int $quantity,
+        int $userId,
+        ?NoFitReport $report = null,
+        ?int $putawayOperationId = null,
+    ): int {
+        return $this->insert(
+            'INSERT INTO transfer_tasks (task_type, owner_id, item_id, source_location_id, target_location_id,
+                 source_stock_status, target_stock_status, quantity, started_by,
+                 no_fit_report_id, putaway_operation_id, outstanding_location_id, outstanding_quantity)
+             VALUES (:task_type, :owner_id, :item_id, :source_location_id, :target_location_id,
+                 :source_stock_status, :target_stock_status, :quantity, :started_by,
+                 :no_fit_report_id, :putaway_operation_id, :outstanding_location_id, :outstanding_quantity)',
+            [
+                'task_type' => $type->value,
+                'owner_id' => $ownerId,
+                'item_id' => $itemId,
+                'source_location_id' => $sourceLocationId,
+                'target_location_id' => $targetLocationId,
+                'source_stock_status' => $sourceStatus->value,
+                'target_stock_status' => $targetStatus->value,
+                'quantity' => $quantity,
+                'started_by' => $userId,
+                'no_fit_report_id' => $report?->id,
+                'putaway_operation_id' => $putawayOperationId,
+                'outstanding_location_id' => $report?->receivingLocationId,
+                'outstanding_quantity' => $report?->quantity,
+            ],
+        );
+    }
+
+    /** Felvétel vagy átvétel másik dolgozótól; az első felvétel ideje megmarad. */
+    public function pickUp(int $id, int $userId): void
+    {
+        $this->execute(
+            "UPDATE transfer_tasks
+             SET status = 'IN_PROGRESS', executor_id = :executor_id, picked_up_at = COALESCE(picked_up_at, UTC_TIMESTAMP(3))
+             WHERE id = :id",
+            ['executor_id' => $userId, 'id' => $id],
+        );
+    }
+
+    public function changeTarget(int $id, int $targetLocationId, ?int $previousTargetLocationId): void
+    {
+        $this->execute(
+            'UPDATE transfer_tasks SET target_location_id = :target, previous_target_location_id = :previous WHERE id = :id',
+            ['target' => $targetLocationId, 'previous' => $previousTargetLocationId, 'id' => $id],
+        );
+    }
+
+    public function clearPreviousTarget(int $id): void
+    {
+        $this->execute('UPDATE transfer_tasks SET previous_target_location_id = NULL WHERE id = :id', ['id' => $id]);
+    }
+
+    /** Külön felvétel nélküli feladatnál (zárolás, feloldás) az igazoló a végrehajtó. */
+    public function complete(int $id, int $userId, ?int $foundQuantity = null): void
+    {
+        $this->execute(
+            "UPDATE transfer_tasks
+             SET status = 'COMPLETED',
+                 executor_id = COALESCE(executor_id, :executor_id),
+                 picked_up_at = COALESCE(picked_up_at, UTC_TIMESTAMP(3)),
+                 found_quantity = :found_quantity,
+                 closed_by = :closed_by,
+                 closed_at = UTC_TIMESTAMP(3)
+             WHERE id = :id",
+            ['executor_id' => $userId, 'found_quantity' => $foundQuantity, 'closed_by' => $userId, 'id' => $id],
+        );
+    }
+
+    public function cancel(int $id, int $userId): void
+    {
+        $this->execute(
+            "UPDATE transfer_tasks SET status = 'CANCELLED', closed_by = :closed_by, closed_at = UTC_TIMESTAMP(3)
+             WHERE id = :id",
+            ['closed_by' => $userId, 'id' => $id],
+        );
+    }
+}

@@ -23,7 +23,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ga_app.stock TO 'ga_app_app'@'localhost'
 GRANT SELECT, INSERT, UPDATE, DELETE ON ga_app.location_assignments TO 'ga_app_app'@'localhost';
 
 -- Feladatok és kérések.
-GRANT SELECT, INSERT, UPDATE ON ga_app.processed_requests TO 'ga_app_app'@'localhost';
+-- A lezárt kérés azonosítója nem írható át, csak az eredménye tölthető ki. A REVOKE a korábban
+-- kiadott, bővebb jogot vonja vissza; új telepítésnél hatástalan.
+REVOKE IF EXISTS UPDATE ON ga_app.processed_requests FROM 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE (response) ON ga_app.processed_requests TO 'ga_app_app'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON ga_app.no_fit_reports TO 'ga_app_app'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON ga_app.transfer_tasks TO 'ga_app_app'@'localhost';
 GRANT SELECT, INSERT ON ga_app.count_requests TO 'ga_app_app'@'localhost';

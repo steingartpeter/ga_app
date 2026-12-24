@@ -1,0 +1,71 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Domain\Stock;
+
+use App\Core\TransactionManager;
+use App\Domain\Item\ItemRepository;
+use App\Domain\Item\ItemService;
+use App\Domain\Location\LocationAssignmentRepository;
+use App\Domain\Location\LocationRepository;
+use App\Domain\Shared\AuditLog;
+use App\Domain\Stock\Gateway\InboundGateway;
+use App\Domain\Stock\Gateway\InventoryGateway;
+use App\Domain\Stock\Gateway\OrderGateway;
+use App\Domain\Stock\Gateway\PickingGateway;
+use App\Domain\Tenant\OwnerRepository;
+use PDO;
+
+/** A készletmodul bekötése egy adatbázis-kapcsolatra. */
+final readonly class StockServices
+{
+    private function __construct(
+        public StockMovementService $movements,
+        public ItemService $items,
+    ) {
+    }
+
+    public static function create(
+        PDO $pdo,
+        PickingGateway $picking,
+        OrderGateway $orders,
+        InboundGateway $inbound,
+        InventoryGateway $inventory,
+    ): self {
+        $transactions = new TransactionManager($pdo);
+        $stock = new StockRepository($pdo);
+        $tasks = new TransferTaskRepository($pdo);
+        $reports = new NoFitReportRepository($pdo);
+        $locations = new LocationRepository($pdo);
+        $assignments = new LocationAssignmentRepository($pdo);
+        $items = new ItemRepository($pdo);
+        $owners = new OwnerRepository($pdo);
+        $audit = new AuditLog($pdo);
+        $locks = new StockLocks($locations, $stock, $tasks, $reports, $assignments, $items);
+        $closureCheck = new ItemClosureCheck($locks, $locations, $picking, $orders, $inbound, $inventory);
+
+        return new self(
+            new StockMovementService(
+                $transactions,
+                new RequestRepository($pdo),
+                $locks,
+                new StockRules($locks, $stock, $assignments),
+                new StockLedger($stock, new OperationRepository($pdo), $locations, $assignments),
+                $closureCheck,
+                $stock,
+                $tasks,
+                $reports,
+                new CountRequestRepository($pdo),
+                $locations,
+                $assignments,
+                $items,
+                $owners,
+                $audit,
+                $picking,
+                $orders,
+            ),
+            new ItemService($transactions, $items, $owners, $locks, $closureCheck, $audit),
+        );
+    }
+}

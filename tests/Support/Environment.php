@@ -1,0 +1,81 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Support;
+
+use App\Core\Database;
+use PDO;
+use RuntimeException;
+
+/** Ellenőrzött kapcsolatok a tesztadatbázishoz. */
+final readonly class Environment
+{
+    /** Gyermektáblától a szülő felé; a szerepkörök, jogosultságok és a schema_migrations megmaradnak. */
+    public const array DATA_TABLES = [
+        'audit_log', 'count_requests', 'transfer_tasks', 'no_fit_reports', 'stock_movements', 'stock_operations',
+        'processed_requests', 'stock', 'location_assignments', 'locations', 'items', 'user_owners', 'user_roles',
+        'users', 'owners',
+    ];
+
+    private function __construct(
+        /** A tesztelt szolgáltatás kapcsolata. */
+        public PDO $app,
+        public StatementHook $hook,
+        /** A teszt saját tranzakcióihoz és a zárolási várakozás figyeléséhez. */
+        public PDO $control,
+        /** Előkészítéshez, takarításhoz és a véglegesített állapot olvasásához. */
+        public PDO $admin,
+    ) {
+    }
+
+    public static function open(): self
+    {
+        $app = self::connect('app');
+        $admin = self::connect('migration');
+        $locked = $admin->query("SELECT GET_LOCK(CONCAT('tests:', SHA1(DATABASE())), 0)")->fetchColumn();
+        if ((int) $locked !== 1) {
+            throw new RuntimeException('Már fut egy tesztfuttatás ezen az adatbázison.');
+        }
+
+        return new self($app, StatementHook::attach($app), self::connect('app'), $admin);
+    }
+
+    /** @param 'app'|'migration' $section */
+    public static function connect(string $section): PDO
+    {
+        // Beállítás nélkül a config.php a fejlesztői adatbázisra mutatna.
+        if ((string) getenv('GA_APP_LOCAL_CONFIG') === '') {
+            throw new RuntimeException('Hiányzik a GA_APP_LOCAL_CONFIG környezeti változó.');
+        }
+        $config = require __DIR__ . '/../../config/config.php';
+        self::assertTestDatabase($config['database'][$section]['name']);
+        $pdo = Database::connect($config['database'][$section]);
+        self::assertTestDatabase((string) $pdo->query('SELECT DATABASE()')->fetchColumn());
+
+        return $pdo;
+    }
+
+    public static function assertTestDatabase(string $name): void
+    {
+        if (!str_ends_with($name, '_test')) {
+            throw new RuntimeException("A(z) „{$name}” nem tesztadatbázis: a nevének _test végűnek kell lennie.");
+        }
+    }
+
+    public function clean(): void
+    {
+        $this->hook->after = null;
+        $this->hook->errors = [];
+        foreach ([$this->app, $this->control, $this->admin] as $pdo) {
+            $pdo->exec('ROLLBACK');
+        }
+        $this->admin->beginTransaction();
+        foreach (self::DATA_TABLES as $table) {
+            // A visszakönyvelés az eredeti műveletre mutat, ezért az újabb sor törlődik előbb.
+            $this->admin->exec("DELETE FROM {$table}" . ($table === 'stock_operations' ? ' ORDER BY id DESC' : ''));
+        }
+        $this->admin->exec("DELETE FROM schema_migrations WHERE name LIKE '99%\\_test\\_probe.sql'");
+        $this->admin->commit();
+    }
+}

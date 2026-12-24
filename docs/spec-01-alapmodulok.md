@@ -34,13 +34,16 @@ A kód jogosultságot vizsgál, nem szerepkörnevet; az alapértelmezés a tilt�
 | Művelet | Jogosultság | Szerepkör | Forrás |
 |---|---|---|---|
 | Tulajdonos, cikk, tárhely karbantartása, cikk kivezetése | `owner.manage`, `item.manage`, `location.manage` | `admin` | K |
-| Betárolás; „nem fér el” jelzése | `putaway.confirm`, `putaway.report` | `warehouse_worker` | K |
+| Áru átvétele | `receipt.confirm` | `warehouse_worker`, `trouble_shooter`, `warehouse_manager`, `admin` | K |
+| Betárolás; „nem fér el” jelzése | `putaway.confirm`, `putaway.report` | `warehouse_worker`, `trouble_shooter`, `warehouse_manager`, `admin` | K |
 | Lehetetlen betárolás igazolása | `putaway.resolve` | `trouble_shooter` | K |
 | Áthelyezés indítása | `transfer.start` | `trouble_shooter`, `warehouse_manager` | K |
 | Áthelyezés célhelyének módosítása, lemondása | `transfer.manage` | `trouble_shooter`, `warehouse_manager` | K |
 | Áthelyezés végrehajtása és igazolása | `transfer.confirm` | `warehouse_worker` | K |
 | Összerendelés felbontása | `assignment.release` | `trouble_shooter` | K |
 | Áru zárolása és feloldása, tárhely lezárása | `stock.block`, `location.lock` | `warehouse_manager`, `trouble_shooter` | F |
+| Zárolás és feloldás igazolása | `transfer.confirm` vagy `stock.block` | `warehouse_worker`, `trouble_shooter`, `warehouse_manager` | K |
+| Foglalás és oldása | `stock.reserve`, szerepkörhöz nem rendelhető | Csak az automatikus rendelésfeldolgozás | K |
 | Selejtezés | `stock.scrap` | `warehouse_manager` | J |
 | Olvasás, saját tulajdonosra szűrve | `stock.view` | `owner_user` | K |
 | Olvasás, minden tulajdonosra | `stock.view_all` | `admin`, `warehouse_manager`, `warehouse_worker`, `trouble_shooter`, `auditor` | K |
@@ -151,7 +154,7 @@ Az indítástól a forráshelyen a mennyiség nem változhat, csak a foglalt men
 | Megszakad a munka (műszakvége, eszközhiba) | A feladat `IN_PROGRESS` marad, minden zárolás érvényes. Más dolgozó átveheti. Időtúllépés nem zár le feladatot |
 | Az áru a célhelyen sem fér el | A trouble shooter ugyanazon a feladaton új célhelyet ad meg. Az előző célhely akkor szabadul fel, ha a dolgozó igazolta, hogy üres |
 | Lemondás `PENDING` állapotban | Készlethatás nélkül lezárul |
-| Lemondás `IN_PROGRESS` állapotban | Csak a forráshely szkennelésével igazolt visszarakás után |
+| Lemondás `IN_PROGRESS` állapotban | Csak a forráshely szkennelésével igazolt visszarakás után; 3.3 szerinti áthelyezésnél az átvételi hely (R) szkennelése is kötelező **[K]** |
 | A 3.3 szerinti áthelyezés lemondása | Csak a kivételes betárolás visszakönyvelésével együtt: `REVERSAL` 60 db, A → R. A jelzés újra nyitott lesz |
 | A visszakönyvelés után „A” készlete kisebb lenne a foglaltnál | A lemondás elutasítva, csak a célhely módosítható |
 
@@ -368,6 +371,7 @@ A korábbi szakaszokban részletezett esetek itt nem ismétlődnek. **[J]**
 
 - **AC-36** Adott tetszőleges, az itt leírt műveletekből álló sorozat. Amikor lefut, akkor minden készletkulcsra a mennyiség egyenlő a naplósorok előjeles összegével, és `0 ≤ foglalt ≤ mennyiség`.
 - **AC-37** Adott egy áthelyezés igazolása, amely a tranzakció közben hibára fut. Amikor visszagördül, akkor a készlet, a napló, az összerendelés, a tárhelyek tulajdonosa és a feladat egyaránt az eredeti állapotban van.
+- **AC-38** Adott az AC-12 állapota, `IN_PROGRESS` feladattal. Amikor az A vagy az R hely szkennelése nélkül mondanák le, akkor a kérés elutasítva; mindkettővel az AC-25 eredménye áll elő.
 
 ## 8. Eldöntött kérdések
 
@@ -384,6 +388,9 @@ A megrendelő 2026-12-23-án elfogadta a javaslatokat; ezek **[K]** értékűek.
 | 7 | A raktár minden szerepköre és az `auditor` minden tulajdonos készletét olvashatja. Az `owner_user` továbbra is csak a hozzárendelt tulajdonosokét. |
 | 8 | A nyitott „nem fér el” jelzés a cikk minden további mozgását blokkolja, amíg le nem zárják. **[F]** Kivétel a már megkezdett szedés, amely befejezhető, mert különben a jelzés sem lenne lezárható; valamint az új szállítmány átvétele `RECEIVING` helyre és az új foglalás, mert ezek a meglévő készletet nem mozdítják. |
 | 9 | A cikkszámban a kis- és nagybetű nem különböztet meg cikkeket; létrehozáskor (felületen és importnál is) nagybetűsre alakul. |
+| 10 | Átvételt és betárolást a raktári dolgozó és minden nála magasabb jogú szerepkör végezhet. |
+| 11 | A megkezdett, „nem fér el” jelzésből indult áthelyezés lemondásához a forráshelyet és az átvételi helyet is szkennelni kell. |
+| 12 | Leltározott (`COUNTING`) helyen álló készlet nem foglalható. |
 
 ### Nem kért ötletek
 

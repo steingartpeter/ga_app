@@ -156,3 +156,21 @@ LEFT JOIN location_assignments a
        ON a.owner_id = s.owner_id AND a.item_id = s.item_id AND a.location_id = s.location_id
 WHERE s.location_type = 'STORAGE' AND a.id IS NULL;
 ```
+
+## A készletmozgató szolgáltatás működése
+
+Belépési pont: `App\Domain\Stock\StockServices::create()`; a műveletek a `StockMovementService` nyilvános metódusai.
+
+**Tranzakció és zárolás.** A tranzakciók `READ COMMITTED` szinten futnak, ezért a zárolás utáni olvasás nem lát elavult pillanatképet, és az üres találatú zároló olvasás nem hagy részárat. A kölcsönös kizárást két sor adja: a tárhelyé és a cikké. Aki készletet, feladatot, jelzést vagy összerendelést ír, mindkettőt zárolja, a kötelező sorrendben. Új modulnak is ezt kell követnie; a sorrendet a `StockLocks` valósítja meg. Tranzakciót egymásba ágyazni nem lehet.
+
+**Újrapróbálás.** Az 1213-as és 1205-ös hiba, valamint a zárra várás közben elavult előzetes olvasás a teljes tranzakciót ismétli, összesen legfeljebb három próbálkozással; utána `BUSY_TRY_AGAIN` a válasz. A zárra várás korlátja próbálkozásonként 5 másodperc.
+
+**Két egyidejű kérés azonos `request_id`-val.** A második az egyedi kulcson megvárja az elsőt. Ha az első véglegesít, a második az ő eredményét adja vissza, könyvelés nélkül. Ha az első visszagördül, a második hajtódik végre. Eltérő felhasználó, művelet vagy tartalom esetén `REQUEST_ID_REUSED` a válasz. Hibával végződő kérés nem foglal azonosítót.
+
+**Még hiányzó modulok.** A szedés, a rendelés, az avizó és a leltár állapotát a `Stock\Gateway` interfészei kérdezik le. Az `AbsentModules` megvalósítás szerint ilyen nincs, ezért nem akadályoz semmit. A modul elkészültéig emiatt:
+
+- a foglalás oldása nem ellenőrzi, hogy az adott rendelés foglalta-e a mennyiséget, csak azt, hogy a nyitott zárolások foglalásához nem nyúl;
+- a kivezetés és a felbontás csak a készletet, a jelzéseket, a feladatokat és a standard hely `COUNTING` állapotát vizsgálja;
+- az áthelyezés indítása és a lehetetlen betárolás igazolása nem talál megkezdett szedést.
+
+**Foglalás jogosultsága.** A `stock.reserve` szándékosan nincs a `permissions` táblában, így szerepkörhöz nem rendelhető: készletet csak az automatikus rendelésfeldolgozás foglalhat.

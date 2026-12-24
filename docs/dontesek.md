@@ -2,13 +2,6 @@
 
 Döntés dátuma: 2026-12-23. Az itt szereplő pontok erősebbek a régebbi specifikációknál. Átvezetés után a pont innen törlendő.
 
-## Készletmodul (spec-01 és kód)
-
-- **Átvétel és betárolás:** `warehouse_worker`, `trouble_shooter`, `warehouse_manager` és `admin` végezheti.
-- **Zárolás és feloldás igazolása:** `warehouse_worker`, `trouble_shooter` és `warehouse_manager`.
-- **Megkezdett, „nem fér el" jelzésből indult áthelyezés lemondása:** a forráshely mellett az átvevőhely szkennelése is kötelező.
-- **Foglalás:** csak az automatikus rendelésfeldolgozás végezheti, felületről senki.
-
 ## Leltár (későbbi modul)
 
 - **Éves leltár:** a teljes raktárra szól. Megkezdése előtt minden készletmozgást le kell zárni, és minden raktárhelyet leltári blokkal kell ellátni.
