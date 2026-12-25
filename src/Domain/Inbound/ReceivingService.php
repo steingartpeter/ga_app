@@ -96,7 +96,10 @@ final readonly class ReceivingService
         });
     }
 
-    /** Téves beolvasás visszavonása, amíg a kollinak nincs készletre vett tétele. Az avizó RECEIVING marad. */
+    /**
+     * Téves beolvasás visszavonása, amíg a kollinak nincs készletre vett tétele. Ha a szállítmányból nem marad átvett
+     * kolli, minden avizója visszaáll ANNOUNCED állapotba, így a szállítmány újra visszavonható.
+     */
     public function undoArrival(Actor $actor, RequestId $requestId, int $packageId): InboundResult
     {
         $actor->requireAny(Permission::ReceiptConfirm);
@@ -107,8 +110,13 @@ final readonly class ReceivingService
             $packageId,
         ): InboundResult {
             $seen = $this->locks->visiblePackage($actor, $packageId);
-            $notice = $this->locks->notice($actor, $seen->noticeId);
-            $notice->assertStatus(NoticeStatus::Receiving);
+            $shipmentId = $this->locks->visibleNotice($actor, $seen->noticeId)->shipmentId;
+            $notices = $this->locks->shipment($shipmentId);
+            foreach ($notices as $notice) {
+                if ($notice->id === $seen->noticeId) {
+                    $notice->assertStatus(NoticeStatus::Receiving);
+                }
+            }
             $package = $this->locks->package($packageId);
             if ($package->status !== PackageStatus::Arrived) {
                 throw new ConflictException(
@@ -139,8 +147,29 @@ final readonly class ReceivingService
                 ['status' => PackageStatus::Expected->value],
             );
 
-            return new InboundResult($notice->shipmentId, [$notice->id => $notice->status], [$packageId]);
+            $status = NoticeStatus::Receiving;
+            if ($this->isUntouched($shipmentId, $notices)) {
+                $status = NoticeStatus::Announced;
+                foreach ($notices as $notice) {
+                    $this->transitions->change($actor, $requestId, $notice, $status);
+                }
+            }
+
+            return new InboundResult($shipmentId, [$package->noticeId => $status], [$packageId]);
         });
+    }
+
+    /**
+     * Nincs átvett kolli, befejezett avizó és a helyszínen várakozó ismeretlen áru. Az avizók zárolása után hívandó.
+     *
+     * @param list<Notice> $notices a szállítmány összes avizója
+     */
+    private function isUntouched(int $shipmentId, array $notices): bool
+    {
+        return !$this->notices->hasArrivedPackage($shipmentId) && array_all(
+            $notices,
+            fn (Notice $n): bool => $n->status === NoticeStatus::Receiving && !$this->unknownGoods->hasOpen($n->id),
+        );
     }
 
     /** A törzsben nem szereplő áru elkülönítve vár; készlethatása nincs. */

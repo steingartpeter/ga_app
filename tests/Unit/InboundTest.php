@@ -28,8 +28,8 @@ return static function (Suite $suite): void {
 
     $suite->unit('Az avizó és a kimenő sor csak a specifikáció átmeneteit engedi (4.2, 4.3)', static function () use ($transitions): void {
         Assert::same([
-            'ANNOUNCED>RECEIVING', 'ANNOUNCED>CLOSED', 'ANNOUNCED>CANCELLED', 'RECEIVING>DISCREPANCY', 'RECEIVING>CLOSED',
-            'RECEIVING>CANCELLED', 'DISCREPANCY>RECEIVING', 'DISCREPANCY>CLOSED',
+            'ANNOUNCED>RECEIVING', 'ANNOUNCED>CLOSED', 'ANNOUNCED>CANCELLED', 'RECEIVING>ANNOUNCED',
+            'RECEIVING>DISCREPANCY', 'RECEIVING>CLOSED', 'RECEIVING>CANCELLED', 'DISCREPANCY>RECEIVING', 'DISCREPANCY>CLOSED',
         ], $transitions(NoticeStatus::cases()));
         Assert::same(
             ['PENDING>SENDING', 'SENDING>PENDING', 'SENDING>SENT', 'SENDING>FAILED', 'FAILED>PENDING'],

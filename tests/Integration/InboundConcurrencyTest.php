@@ -7,6 +7,7 @@ use App\Domain\Shared\ErrorCode;
 use App\Domain\Stock\StockStatus;
 use Tests\Support\Assert;
 use Tests\Support\Call;
+use Tests\Support\Inbox;
 use Tests\Support\Suite;
 use Tests\Support\World;
 
@@ -113,6 +114,66 @@ return static function (Suite $suite): void {
         $first->assertSuccess();
         $second->assertRefused(ErrorCode::PackageHasReceipts);
     });
+
+    foreach (['a visszavonás' => true, 'az átvétel' => false] as $label => $undoFirst) {
+        $suite->integration("AC-89 Utolsó kolli visszavonása és másik kolli átvétele egyszerre, {$label} az első: az avizó RECEIVING", static function (World $w) use ($package, $undoFirst, $noDeadlock): void {
+            $id = $package($w);
+            $w->do('trouble_shooter', 'addPackage', $w->noticeOf($id), new ManualPackage('K-9', ['P-1']));
+            $calls = [
+                $w->call('warehouse_worker', 'undoArrival', $id),
+                $w->call('warehouse_worker', 'arrivePackage', $w->shipmentOf($id), 'K-9'),
+            ];
+            [$first, $second] = $outcomes = $w->race(...($undoFirst ? $calls : array_reverse($calls)));
+            $first->assertSuccess();
+            $second->assertSuccess();
+            Assert::same('RECEIVING', $w->noticeStatus($w->noticeOf($id)));
+            $noDeadlock($outcomes);
+        });
+    }
+
+    foreach (['a visszavonás' => true, 'a társtulajdonos kollija' => false] as $label => $undoFirst) {
+        $suite->integration("AC-89 Közös kamion: visszavonás és a másik tulajdonos kollijának átvétele egyszerre, {$label} az első", static function (World $w) use ($undoFirst, $noDeadlock): void {
+            $w->inbox()->example();
+            $w->inbox()->put('minta.csv', Inbox::fixture('colli_list_two_shipments'));
+            $w->inbox()->run();
+            [$id] = $w->column("SELECT id FROM inbound_packages WHERE package_number = '70001'");
+            $shipment = $w->shipmentOf($id);
+            $w->do('warehouse_worker', 'arrivePackage', $shipment, '70001');
+            $calls = [
+                $w->call('warehouse_worker', 'undoArrival', $id),
+                $w->call('warehouse_worker', 'arrivePackage', $shipment, '70002'),
+            ];
+            [$first, $second] = $outcomes = $w->race(...($undoFirst ? $calls : array_reverse($calls)));
+            $first->assertSuccess();
+            $second->assertSuccess();
+            Assert::same(['RECEIVING', 'RECEIVING'], $w->column('SELECT status FROM inbound_notices WHERE shipment_id = ? ORDER BY id', [$shipment]));
+            $noDeadlock($outcomes);
+        });
+    }
+
+    foreach (['finishReceiving', 'reportUnknownGoods'] as $method) {
+        foreach ([true, false] as $undoFirst) {
+            $label = $undoFirst ? 'a visszavonás az első' : 'a visszavonás a második';
+            $suite->integration("AC-89 Utolsó kolli visszavonása és {$method} egyszerre, {$label}", static function (World $w) use ($package, $method, $undoFirst, $noDeadlock): void {
+                $id = $package($w);
+                $other = $method === 'finishReceiving'
+                    ? $w->call('warehouse_worker', $method, $w->shipmentOf($id))
+                    : $w->call('warehouse_worker', $method, $w->noticeOf($id), 'Doboz', 1);
+                $undo = $w->call('warehouse_worker', 'undoArrival', $id);
+                [$first, $second] = $outcomes = $w->race(...($undoFirst ? [$undo, $other] : [$other, $undo]));
+                $first->assertSuccess();
+                $bothSucceed = !$undoFirst && $method === 'reportUnknownGoods';
+                $bothSucceed ? $second->assertSuccess() : $second->assertRefused(ErrorCode::NoticeStatusNotAllowed);
+                $expected = match (true) {
+                    $undoFirst => 'ANNOUNCED',
+                    $method === 'finishReceiving' => 'DISCREPANCY',
+                    default => 'RECEIVING',
+                };
+                Assert::same($expected, $w->noticeStatus($w->noticeOf($id)));
+                $noDeadlock($outcomes);
+            });
+        }
+    }
 
     $suite->integration('Két javítás ugyanarra az átvételre egyszerre: a második elutasítva', static function (World $w) use ($package, $receive, $noDeadlock): void {
         $id = $package($w);

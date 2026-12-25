@@ -307,6 +307,7 @@ SZLA-1001;COLI-2;DEMO-FLAKON-1L;24;24;0;0;2030-01-15T10:20:00Z
 |---|---|
 | – → `ANNOUNCED` | Befogadott fájl vagy kézi avizó |
 | `ANNOUNCED` → `RECEIVING` | A szállítmány első kollijának átvétele |
+| `RECEIVING` → `ANNOUNCED` | A szállítmány egyetlen átvett kollijának visszavonása, lásd 4.3 |
 | `ANNOUNCED` → `CANCELLED` | Visszavonás `inbound.resolve` joggal, indokkal |
 | `ANNOUNCED` → `CLOSED` | Meg nem érkezett szállítmány, `inbound.resolve` joggal |
 | `RECEIVING` → `CLOSED` | „Átvétel kész”, egyezés |
@@ -325,7 +326,7 @@ Nyitott: `ANNOUNCED`, `RECEIVING`, `DISCREPANCY`. **Éves leltár előtt [K]** m
 | Ismeretlen áru jelzése | `OPEN` → `RESOLVED`: átvették vagy a fuvarozó visszavitte, megjegyzéssel |
 | Outbox sor | `PENDING` → `SENDING` → `SENT`; hiba esetén `PENDING`, a korlát után `FAILED`; `FAILED` → `PENDING` kézi újraindítással; megszakadt `SENDING` → `PENDING` |
 
-A szállítmánynak nincs saját tárolt állapota, az avizóiból következik **[J]**. Csomag: `EXPECTED` → `ARRIVED` a kolli beolvasásakor; téves beolvasás visszavonható, amíg nincs készletre vett tétele **[J]**. A visszavonás az avizó állapotát nem változtatja.
+A szállítmánynak nincs saját tárolt állapota, az avizóiból következik **[J]**. Csomag: `EXPECTED` → `ARRIVED` a kolli beolvasásakor; téves beolvasás visszavonható, amíg nincs készletre vett tétele **[J]**. Ha a szállítmányból így nem marad átvett kolli, minden avizója visszaáll `ANNOUNCED` állapotba, és a szállítmány újra visszavonható **[K]**. Nem áll vissza, ha valamelyik avizóját már befejezték, vagy nyitott ismeretlenáru-jelzés van rajta **[J]**. Ha az akadály később szűnik meg, a kolli ismételt beolvasása és visszavonása állítja vissza.
 
 ## 5. Adatigény
 
@@ -414,6 +415,7 @@ A 3. szakaszban részletezett esetek itt nem ismétlődnek. **[J]**
 **Kolli**
 
 - **AC-82** Adott egy `EXPECTED` kolli. Amikor a dolgozó beolvassa, akkor `ARRIVED`, a szállítmány avizói `RECEIVING` állapotúak, és készlet vagy mozgás nem jön létre.
+- **AC-89** Adott egy szállítmány, amelyből egyetlen kolli `ARRIVED`, készletre vett tétel nélkül. Amikor a dolgozó visszavonja a kolli átvételét, akkor a szállítmány minden avizója `ANNOUNCED`, és a szállítmány visszavonható. Más átvett kolli, befejezett avizó vagy nyitott ismeretlenáru-jelzés mellett az állapot nem változik.
 - **AC-83** Adott egy átvett, 12 soros kolli. Amikor 8 sort készletre vesznek, akkor pontosan 8 `RECEIPT` van, a kolli haladása 8/12, a 8 sor készlete betárolható, a hátralévő 4 sor később is készletre vehető.
 - **AC-84** Adott egy `EXPECTED` kolli. Amikor tételt vennének belőle készletre, akkor a kérés elutasítva.
 - **AC-85** Adott T1 és T2 egy-egy kollija ugyanazon a kamionon. Amikor T1 áruját R1-re könyvelik, majd T2 áruját is R1-re könyvelnék, akkor a második elutasítva; R2-re sikerül.

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Domain\Inbound\ManualPackage;
+use App\Domain\Inbound\NoticeStatus;
 use App\Domain\Item\ItemStatus;
 use App\Domain\Shared\ErrorCode;
 use App\Domain\Shared\ForbiddenException;
@@ -69,13 +70,49 @@ return static function (Suite $suite): void {
         ksort($arrival);
         ksort($logged);
         Assert::same($arrival, $logged, 'Az átvevő és az időpont a naplóban marad');
-        $w->refused(ErrorCode::PackageNotArrived, $undo());
-        Assert::same('RECEIVING', $w->noticeStatus($w->noticeOf($id)));
+        $w->refused(ErrorCode::NoticeStatusNotAllowed, $undo());
         $w->do('warehouse_worker', 'arrivePackage', $w->shipmentOf($id), 'K-1');
         $receipt = $w->run($receive($w, $id, 5))->receiptId;
         $w->refused(ErrorCode::PackageHasReceipts, $undo());
         $w->do('trouble_shooter', 'correctReceipt', $receipt, 0, 'Rossz kolli');
         $w->run($undo());
+        Assert::same('ANNOUNCED', $w->noticeStatus($w->noticeOf($id)), 'A nullára javított átvétel nem akadály');
+        $w->do('warehouse_manager', 'closeNotArrived', $w->shipmentOf($id), 'Nem érkezett meg');
+        Assert::same('CLOSED', $w->noticeStatus($w->noticeOf($id)));
+    });
+
+    $suite->integration('AC-89 Az utolsó átvett kolli visszavonása a szállítmány minden avizóját visszaállítja, a szállítmány visszavonható', static function (World $w) use ($shared, $statuses): void {
+        [, , $shipment] = $shared($w);
+        [$first, $second] = $w->column('SELECT id FROM inbound_packages ORDER BY id');
+        $w->do('warehouse_worker', 'arrivePackage', $shipment, '70001');
+        $w->do('warehouse_worker', 'arrivePackage', $shipment, '70002');
+        $result = $w->do('warehouse_worker', 'undoArrival', $first);
+        Assert::same([$w->noticeOf($first) => NoticeStatus::Receiving], $result->notices, 'A másik tulajdonos kollija még átvett');
+        Assert::same(['RECEIVING', 'RECEIVING', 'ANNOUNCED'], $statuses($w));
+        $w->refused(ErrorCode::PackageNotArrived, $w->call('warehouse_worker', 'undoArrival', $first));
+        $result = $w->do('warehouse_worker', 'undoArrival', $second);
+        Assert::same([$w->noticeOf($second) => NoticeStatus::Announced], $result->notices, 'Csak a kolli avizója látszik');
+        Assert::same(['ANNOUNCED', 'ANNOUNCED', 'ANNOUNCED'], $statuses($w));
+        Assert::same(2, $w->count('audit_log', "action = 'inbound_notice.change_status' AND JSON_UNQUOTE(new_values->'$.status') = 'ANNOUNCED'"));
+        $w->do('warehouse_manager', 'cancelShipment', $shipment, 'Tévesen küldött');
+        Assert::same(['CANCELLED', 'CANCELLED', 'ANNOUNCED'], $statuses($w));
+    });
+
+    $suite->integration('AC-89 Befejezett társavizó vagy nyitott ismeretlenáru-jelzés mellett az avizó RECEIVING marad', static function (World $w) use ($shared, $statuses): void {
+        [, , $shipment] = $shared($w);
+        [$first] = $w->column('SELECT id FROM inbound_packages ORDER BY id');
+        $notice = $w->noticeOf($first);
+        $arrive = static fn (): mixed => $w->do('warehouse_worker', 'arrivePackage', $shipment, '70001');
+        $arrive();
+        $goods = $w->do('warehouse_worker', 'reportUnknownGoods', $notice, 'Doboz', 1)->unknownGoodsId;
+        $w->do('warehouse_worker', 'undoArrival', $first);
+        Assert::same(['RECEIVING', 'RECEIVING', 'ANNOUNCED'], $statuses($w));
+        $w->do('trouble_shooter', 'resolveUnknownGoods', $goods, 'Visszavitték');
+        $arrive();
+        $w->do('warehouse_worker', 'finishReceiving', $shipment);
+        $w->do('warehouse_manager', 'reopen', $notice);
+        $w->do('warehouse_worker', 'undoArrival', $first);
+        Assert::same(['RECEIVING', 'DISCREPANCY', 'ANNOUNCED'], $statuses($w));
     });
 
     $suite->integration('AC-83 12 soros kolli: 8 átvett sor, haladás 8/12, az áru betárolható, a többi később jön', static function (World $w) use ($package, $receive, $finish, $item): void {

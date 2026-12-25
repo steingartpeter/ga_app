@@ -247,6 +247,16 @@ final class NoticeRepository extends Repository
         )[0] ?? null;
     }
 
+    /** A szállítmány bármely tulajdonosának van-e átvett kollija. */
+    public function hasArrivedPackage(int $shipmentId): bool
+    {
+        return $this->ids(
+            "SELECT p.id FROM inbound_packages p JOIN inbound_notices n ON n.id = p.notice_id
+             WHERE n.shipment_id = :shipment_id AND p.status = 'ARRIVED' LIMIT 1",
+            ['shipment_id' => $shipmentId],
+        ) !== [];
+    }
+
     /** @param int|null $userId az átvevő; NULL: a kolli újra várt */
     public function setPackageArrival(int $id, ?int $userId): void
     {

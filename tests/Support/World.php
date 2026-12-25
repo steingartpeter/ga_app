@@ -654,6 +654,14 @@ final class World
             SELECT p.id FROM inbound_packages p JOIN inbound_notices n ON n.id = p.notice_id
             WHERE n.status = 'ANNOUNCED' AND p.status = 'ARRIVED'
             SQL);
+        $empty('meg nem kezdett avizón nincs átvett darab és nyitott ismeretlenáru-jelzés', <<<'SQL'
+            SELECT n.id FROM inbound_notices n
+            WHERE n.status = 'ANNOUNCED' AND (
+                EXISTS (SELECT 1 FROM inbound_packages p JOIN inbound_lines l ON l.package_id = p.id
+                        WHERE p.notice_id = n.id AND l.received_quantity > 0)
+                OR EXISTS (SELECT 1 FROM inbound_unknown_goods g WHERE g.notice_id = n.id AND g.status = 'OPEN')
+            )
+            SQL);
         $empty('egy cikk egy kolliban egyféle eredetű', <<<'SQL'
             SELECT package_id, item_id FROM inbound_lines GROUP BY package_id, item_id HAVING COUNT(DISTINCT origin) > 1
             SQL);

@@ -13,12 +13,15 @@ enum NoticeStatus: string
     case Closed = 'CLOSED';
     case Cancelled = 'CANCELLED';
 
-    /** A RECEIVING → CANCELLED csak kézi avizónál szabályos, ezt a hívó ellenőrzi. */
+    /**
+     * A RECEIVING → CANCELLED csak kézi avizónál, a RECEIVING → ANNOUNCED csak az utolsó átvett kolli visszavonásakor
+     * szabályos; ezt a hívó ellenőrzi.
+     */
     public function canChangeTo(self $target): bool
     {
         return match ($this) {
             self::Announced => in_array($target, [self::Receiving, self::Cancelled, self::Closed], true),
-            self::Receiving => in_array($target, [self::Closed, self::Discrepancy, self::Cancelled], true),
+            self::Receiving => in_array($target, [self::Announced, self::Closed, self::Discrepancy, self::Cancelled], true),
             self::Discrepancy => in_array($target, [self::Receiving, self::Closed], true),
             self::Closed, self::Cancelled => false,
         };
