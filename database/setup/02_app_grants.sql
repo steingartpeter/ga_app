@@ -31,7 +31,23 @@ GRANT SELECT, INSERT, UPDATE ON ga_app.no_fit_reports TO 'ga_app_app'@'localhost
 GRANT SELECT, INSERT, UPDATE ON ga_app.transfer_tasks TO 'ga_app_app'@'localhost';
 GRANT SELECT, INSERT ON ga_app.count_requests TO 'ga_app_app'@'localhost';
 
+-- Fájlcsatornák és beérkeztetés. Az avizó, a számla és a szállítmány nem törölhető: a visszavont is foglalja a számát.
+GRANT SELECT, INSERT, UPDATE ON ga_app.interface_channels TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE ON ga_app.interface_channel_owners TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE ON ga_app.interface_remote_files TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON ga_app.inbound_files TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON ga_app.inbound_notices TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON ga_app.inbound_packages TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON ga_app.inbound_lines TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON ga_app.inbound_receipts TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON ga_app.inbound_unknown_goods TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT, UPDATE ON ga_app.outbox_messages TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT ON ga_app.inbound_shipments TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT ON ga_app.inbound_invoices TO 'ga_app_app'@'localhost';
+
 -- Naplók: csak bővíthetők.
 GRANT SELECT, INSERT ON ga_app.stock_operations TO 'ga_app_app'@'localhost';
 GRANT SELECT, INSERT ON ga_app.stock_movements TO 'ga_app_app'@'localhost';
 GRANT SELECT, INSERT ON ga_app.audit_log TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT ON ga_app.inbound_file_errors TO 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT ON ga_app.inbound_receipt_lines TO 'ga_app_app'@'localhost';

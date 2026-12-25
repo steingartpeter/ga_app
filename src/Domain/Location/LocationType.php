@@ -7,6 +7,7 @@ namespace App\Domain\Location;
 enum LocationType: string
 {
     case Receiving = 'RECEIVING';
+    case NewPart = 'NEW_PART';
     case Storage = 'STORAGE';
     case Packing = 'PACKING';
     case Shipping = 'SHIPPING';
@@ -16,6 +17,7 @@ enum LocationType: string
     {
         return match ($this) {
             self::Receiving => 'átvételi',
+            self::NewPart => 'új cikk',
             self::Storage => 'standard',
             self::Packing => 'csomagoló',
             self::Shipping => 'kiszállítási',

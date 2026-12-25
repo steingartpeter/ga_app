@@ -1,13 +1,13 @@
-# Adatbázis – alapmodulok
+# Adatbázis
 
-MySQL 8.4, InnoDB, `utf8mb4`. Az üzleti szabályok forrása a `docs/spec-01-alapmodulok.md`; ez a dokumentum azt írja le, hogyan jelennek meg a sémában.
+MySQL 8.4, InnoDB, `utf8mb4`. Az üzleti szabályok forrása a `docs/spec-01-alapmodulok.md` és a `docs/spec-02-beerkeztetes.md`; ez a dokumentum azt írja le, hogyan jelennek meg a sémában.
 
 ## Telepítés
 
 1. MySQL-rendszergazdaként: `database/setup/01_users.sql`. Létrehozza az adatbázist és a két felhasználót, és egyszer kiírja a generált jelszavakat.
 2. A `config/local.example.php` másolata `config/local.php` néven, a jelszavakkal kitöltve.
 3. `php bin/migrate.php`
-4. MySQL-rendszergazdaként: `database/setup/02_app_grants.sql`. Minden új tábla után bővíteni kell, és újra futtatni.
+4. MySQL-rendszergazdaként, alapértelmezett adatbázis megadása nélkül: `mysql < database/setup/02_app_grants.sql`. Minden új tábla után bővíteni kell, és újra futtatni.
 
 | Felhasználó | Használja | Jog |
 |---|---|---|
@@ -47,6 +47,22 @@ php bin/migrate.php resolve 0014 pending   # nincs meg, fusson újra
 | `count_requests` | Leltárkérések | A leltármodul bővíti |
 | `audit_log` | Műveleti napló | Csak bővíthető |
 
+Fájlcsatornák és beérkeztetés:
+
+| Tábla | Tartalom | Megjegyzés |
+|---|---|---|
+| `interface_channels` | Fájlcsatornák beállítása | Titok nincs benne, csak a `config/local.php` kulcsának neve |
+| `interface_channel_owners` | A csatorna tulajdonosai és beszállító-azonosítójuk | Az `external_code` adja a kolli tulajdonosát |
+| `interface_remote_files` | Távoli fájl legutóbb látott mérete | A „stabil méret” módszerhez |
+| `inbound_files`, `inbound_file_errors` | Letöltött fájlok és hibáik | SHA-256 szerint egyedi; a hibák csak bővíthetők |
+| `inbound_shipments` | Kamionok | Nincs tulajdonosa, mert közös lehet |
+| `inbound_notices` | Avizó: egy kamion egy tulajdonosra eső része | Ezen van az állapot |
+| `inbound_invoices`, `inbound_packages`, `inbound_lines` | Számlák, kollik, tételek | |
+| `inbound_receipts` | Átvétel: egy kolli egy cikke, egy `RECEIPT` művelet | |
+| `inbound_receipt_lines` | Az átvett darabok elosztása a tételek között | Csak bővíthető |
+| `inbound_unknown_goods` | Ismeretlen áru jelzése | |
+| `outbox_messages` | Kimenő fájlok | A tranzakció írja, külön folyamat küldi |
+
 ```mermaid
 erDiagram
     owners ||--o{ items : "birtokolja"
@@ -80,6 +96,30 @@ erDiagram
     owners |o--o{ audit_log : ""
 ```
 
+```mermaid
+erDiagram
+    interface_channels ||--o{ interface_channel_owners : ""
+    owners ||--o{ interface_channel_owners : ""
+    interface_channels ||--o{ inbound_files : ""
+    inbound_files ||--o{ inbound_file_errors : ""
+    inbound_files |o--o{ inbound_shipments : ""
+    inbound_shipments ||--|{ inbound_notices : "tulajdonosonként"
+    owners ||--o{ inbound_notices : ""
+    inbound_notices ||--o{ inbound_invoices : ""
+    inbound_notices ||--o{ inbound_packages : ""
+    inbound_invoices |o--o{ inbound_packages : ""
+    inbound_packages ||--o{ inbound_lines : ""
+    items ||--o{ inbound_lines : ""
+    inbound_packages ||--o{ inbound_receipts : ""
+    stock_operations ||--o| inbound_receipts : "RECEIPT"
+    stock_operations |o--o| inbound_receipts : "REVERSAL"
+    inbound_receipts ||--|{ inbound_receipt_lines : "elosztás"
+    inbound_lines ||--o{ inbound_receipt_lines : ""
+    inbound_receipts |o--o| count_requests : "téves átvétel"
+    inbound_notices ||--o{ inbound_unknown_goods : ""
+    owners ||--o{ outbox_messages : ""
+```
+
 A többi `users` hivatkozás (létrehozó, végrehajtó, lezáró) az áttekinthetőség miatt nem szerepel.
 
 ## Tervezési döntések
@@ -96,6 +136,12 @@ A többi `users` hivatkozás (létrehozó, végrehajtó, lezáró) az áttekinth
 
 **Idempotencia.** A `processed_requests` sora a tranzakció első utasítása, a `response` a véglegesítés előtt kerül bele. Párhuzamos ismétlés az egyedi kulcson vár, majd 1062-es hibát kap: ekkor `ROLLBACK` után kell kiolvasni az eredeti választ. Eltérő `request_hash`, `action` vagy `user_id` esetén a kérés hibás, nem ismétlés.
 
+**Átvétel és elosztás.** Ha egy cikk a kolliban több beszerzési tétellel szerepel, a dolgozó egyszer igazol, és egy készletművelet készül. A darabok tételekre bontását az `inbound_receipt_lines` tárolja, ezért a mozgásnapló a kollira hivatkozik, nem a tételre.
+
+**Avizó és kamion.** A kamion több tulajdonosé is lehet, ezért az állapot, a lezárás és minden további adat a tulajdonoshoz kötött avizón van. A `shipment_number` az avizón ismétlődik, hogy tulajdonosonként egyedi lehessen; az eltérést összetett idegen kulcs zárja ki.
+
+**Feloldás új helyre.** Standard hely nélküli cikk feloldásánál az `unblock_to_new_part` értéke 1, ekkor a nyitott feladat célja `NEW_PART` típusú.
+
 **Rendezés.** A cikkszám, a tulajdonoskód és a felhasználónév kis- és nagybetűre nem, ékezetre érzékeny. A vonalkód pontos egyezést kíván. Az időpontok UTC-ben vannak.
 
 ## Mit véd az adatbázis
@@ -106,7 +152,7 @@ A többi `users` hivatkozás (létrehozó, végrehajtó, lezáró) az áttekinth
 | Egy cikknek egy standard helye, egy helynek egy cikke van | Két egyedi kulcs a `location_assignments` táblán |
 | Összerendelés csak `STORAGE` helyre | Állandó `location_type` az idegen kulcsban |
 | Nincs negatív készlet és túlfoglalás | `ck_stock_quantity`, `ck_stock_reserved` |
-| `STORAGE` helyen csak `AVAILABLE`, `BLOCKED` helyen soha | `ck_stock_status_by_type` |
+| `STORAGE` és `NEW_PART` helyen csak `AVAILABLE`, `BLOCKED` helyen soha | `ck_stock_status_by_type` |
 | Egyedi készletkulcs üres HU mellett is | `uq_stock_key` |
 | Hely típusa és tulajdonosa nem változik, amíg készlet vagy összerendelés köti | Idegen kulcs a típussal és a tulajdonossal |
 | Inaktív helynek nincs tulajdonosa, így készlete sem | `ck_locations_inactive_has_no_owner` |
@@ -115,6 +161,12 @@ A többi `users` hivatkozás (létrehozó, végrehajtó, lezáró) az áttekinth
 | A mozgás két sora azonos nagyságú és ellentétes; egy művelet egyszer könyvelhető vissza, azonos mennyiséggel | Összetett idegen kulcsok, egyedi kulcsok |
 | Selejtezéshez indok kell | `ck_stock_operations_scrap_reason` |
 | Egy `request_id` egyszer könyvelhető | `uq_processed_requests_request_id` |
+| Azonos tartalmú fájl nem dolgozható fel kétszer | `uq_inbound_files_sha256` |
+| Számla és szállítmányazonosító tulajdonosonként egyszer kerülhet be | `uq_inbound_invoices_number`, `uq_inbound_notices_owner_number` |
+| Kolli, tétel és átvétel nem keveredhet tulajdonosok között | Összetett idegen kulcsok az `owner_id`-val |
+| Az átvétel mennyisége és cikke egyezik a készletműveletével | `fk_inbound_receipts_operation`, `fk_inbound_receipts_reversal` |
+| A cikk méretei együtt kitöltöttek vagy együtt üresek | `ck_items_dimensions` |
+| SFTP-csatorna kiszolgálókulccsal, titkosítatlan FTP soha | `ck_interface_channels_host_key`, `ck_interface_channels_transport` |
 | A naplók nem módosíthatók | Táblaszintű jogok |
 
 ## Mit véd csak a service
@@ -136,6 +188,12 @@ Ezekre teszt kell, mert hibás kód esetén az adatbázis nem jelez:
 13. Jogosultság, zárolási sorrend, és hogy a `response` a véglegesítés előtt kitöltődik.
 14. Nyitott „nem fér el” jelzés mellett a cikk további mozgásai tiltottak (spec 3.3).
 15. A cikkszám nagybetűssé alakítása; az adatbázis a kisbetűs alakot is elfogadja, de azonosnak tekinti.
+
+16. Az elosztás összege egyenlő az átvétel mennyiségével, a tétel mennyiségei pedig az érvényes átvételek elosztásából adódnak.
+17. Egy cikk egy kolliban vagy csak avizált, vagy csak nem avizált tétellel szerepel; készletre csak `ARRIVED` kolliból vehető.
+18. A tételérték csak `inbound.view_value` joggal kerülhet válaszba.
+19. `NEW_PART` helyen álló készlet nem foglalható rendelésre, és csak standard hely nélküli cikk kerülhet oda.
+20. A visszakönyvelő művelet az átvétel saját műveletét fordítja vissza.
 
 Az 1. és a 2. pont egyeztető lekérdezései; mindkettőnek üres eredményt kell adnia:
 
@@ -172,5 +230,7 @@ Belépési pont: `App\Domain\Stock\StockServices::create()`; a műveletek a `Sto
 - a foglalás oldása nem ellenőrzi, hogy az adott rendelés foglalta-e a mennyiséget, csak azt, hogy a nyitott zárolások foglalásához nem nyúl;
 - a kivezetés és a felbontás csak a készletet, a jelzéseket, a feladatokat és a standard hely `COUNTING` állapotát vizsgálja;
 - az áthelyezés indítása és a lehetetlen betárolás igazolása nem talál megkezdett szedést.
+
+**Még át nem vezetett szabályok.** A séma már ismeri, a kód még nem: a `NEW_PART` helyek használata, a cikkméretek, az `item.manage_all` jog és a kollinkénti átvétel. Addig az első betárolás a régi szabály szerint működik, a `purchasing_manager` nem tud cikket kezelni.
 
 **Foglalás jogosultsága.** A `stock.reserve` szándékosan nincs a `permissions` táblában, így szerepkörhöz nem rendelhető: készletet csak az automatikus rendelésfeldolgozás foglalhat.

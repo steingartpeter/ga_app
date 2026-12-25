@@ -30,6 +30,7 @@ A jogosultságok nevei **[J]**. A `receipt.confirm` már létezik, a többi új.
 | Eltérés lezárása, visszaadás átvételre, téves átvétel javítása, avizó visszavonása | `inbound.resolve` | `trouble_shooter`, `warehouse_manager` | K; a visszavonás J |
 | Csatorna beállítása, hibás fájl újraindítása vagy elvetése, sikertelen küldés újraindítása | `interface.manage` | `admin` | J |
 | Avizók és fájlhibák olvasása, minden tulajdonosra | `stock.view_all` | A raktári szerepkörök, `admin`, `auditor`, `purchasing_manager` | J |
+| Tételérték olvasása, a látható tulajdonosokra | `inbound.view_value` | `purchaser`, `purchasing_manager`, `admin` | A külön jog K, a szerepkörök J |
 | Avizók és fájlhibák olvasása, saját tulajdonosra | `stock.view` | `owner_user`, `purchaser` | J |
 
 A fájlfeldolgozás és a küldés felhasználó nélküli CLI-folyamat. Naplósorában a felhasználó üres, ezt az `audit_log` engedi. **[J]**
@@ -42,7 +43,7 @@ Eszköz és szereplő: ütemezett CLI-folyamat, zárral védve a párhuzamos fut
 
 | # | Lépés | Szabály |
 |---|---|---|
-| 1 | Csatorna kiválasztása | A csatorna egy vagy több engedélyezett tulajdonoshoz tartozik **[J]**. A tétel tulajdonosát a cikkszám azonosítójában lévő jelölés adja **[K]**, de csak a csatornán engedélyezett tulajdonos fogadható el **[J]**. Típus: SFTP, FTP(S) vagy helyi mappa. |
+| 1 | Csatorna kiválasztása | A csatorna egy vagy több engedélyezett tulajdonoshoz tartozik **[J]**. A tulajdonost a kollifejléc beszállító-azonosítója adja **[K]**; a csatorna beállítása mondja meg, melyik azonosító melyik tulajdonosé **[J]**. Típus: SFTP, FTP(S) vagy helyi mappa. |
 | 2 | Teljesség ellenőrzése | Csatornánként egy módszer. **Átnevezés:** csak a megadott mintára illeszkedő név kész, például `*.csv`, de nem `*.tmp`. **Stabil méret:** két egymást követő futásnál azonos méret és módosítási idő **[J]**. |
 | 3 | Letöltés | Helyi, generált névvel az `inbound` mappába. Az eredeti név csak adatként tárolódik, útvonalban nem szerepel **[K]**. |
 | 4 | SHA-256 és nyilvántartásba vétel | Lásd a duplikáció táblázatát. |
@@ -59,28 +60,49 @@ Eszköz és szereplő: ütemezett CLI-folyamat, zárral védve a párhuzamos fut
 | Azonos lenyomat, az eredeti `PROCESSED` | Nem dolgozza fel, a beérkezés naplózva |
 | Azonos lenyomat, az eredeti `FAILED` vagy `REJECTED` | Az eredeti rekord újraindul, új rekord nem jön létre |
 | Azonos lenyomat, az eredeti `RECEIVED` vagy `PROCESSING` | Nincs teendő |
-| Más lenyomat, de legalább egy számlája már szerepel a rendszerben | A teljes fájl `FAILED`, `INVOICE_DUPLICATE`; a meglévő avizó változatlan **[K]** |
+| Más lenyomat, de legalább egy számlája vagy szállítmányazonosítója az adott tulajdonosnál már szerepel | A teljes fájl `FAILED`, `INVOICE_DUPLICATE` vagy `SHIPMENT_DUPLICATE`; a meglévő avizó változatlan **[K]** |
 
 ### 3.2 Formátum és validálás
 
-**Szerkezet [K].** Egy fájl egy fizikailag beérkező kamion (szállítmány) csomaglistája, coli lista. Két sortípusa van:
+**Szerkezet [K].** Kolli lista. Egy fájlban több szállítmány (kamion) is lehet, ezeket a szállítmányazonosító választja szét. Bármelyik hibája a teljes fájlt megállítja. A formátum pontosvesszővel tagolt CSV, fejlécsor nélkül, CRLF sorvéggel; minden sort pontosvessző zár. A mintafájl ASCII kódolású; az UTF-8 is elfogadott **[J]**.
 
-| Sortípus | Tartalom |
-|---|---|
-| Csomagfejléc | A feladó, a beszállítói számla adatai és a csomag azonosítója |
-| Csomagtétel | A csomagban lévő egy-egy cikkszám és mennyiség |
-
-A pontos mezők, a kódolás és az elválasztó a mintafájl megérkezéséig nyitottak **[8a]**. Addig a következő szabályok érvényesek **[J]**:
-
-| Adat | Kötelező | Szabály |
+| # | Kollifejléc („C”) | Kollitétel („D”) |
 |---|---|---|
-| Feladó és beszállítói számla száma | igen | Minden csomagfejlécben szerepel **[K]**. Egy kamionon több számla lehet, egy számla több csomagnál ismétlődhet **[K]**. Más fájlból vagy kézi avizóból már ismert számla nem fogadható **[K]** |
-| Csomagazonosító | igen | A fájlban egyedi |
-| Cikkszám, benne a tulajdonos jelölésével | igen | A jelölés helye és alakja a mintából derül ki **[8a]**. Egy kamionon több tulajdonos cikke is lehet **[K]**. Nagybetűsre alakul **[K]**; több csomagban is szerepelhet, egy csomagban egyszer |
-| Mennyiség | igen | Csak számjegyek, 1 és 2 147 483 647 között; `10,0` és `1e3` hibás |
-| Várható nap | nem | Érvényes dátum |
+| 1 | Beszállító azonosítója, ez adja a tulajdonost | A vevő (mi) azonosítója a beszállítónál |
+| 2 | Proforma számla száma és közvetlenül utána a szállítás kezdőnapja (`ÉÉÉÉHHNN`), elválasztó nélkül | Számla száma |
+| 3 | A vevő (mi) azonosítója a beszállítónál | Cikkszám |
+| 4 | Szállítmány azonosítója | Megnevezés |
+| 5 | Szállító cég neve | Darabszám |
+| 6 | Jármű rendszáma | Tétel összértéke és pénzneme egybeírva, például `620EUR` |
+| 7 | Kolli azonosítója | Beszerzési dokumentum azonosítója |
+| 8 | Kolli típusa | Beszerzési dokumentum tétele |
+| 9 | `C` és a kolli sorszáma, például `C001` | Kolli azonosítója |
+| 10 | – | `D` és a kolli sorszáma, például `D001` |
 
-Tétel nélküli csomagfejléc és fejléc nélküli csomagtétel szerkezeti hiba.
+Kitalált mintafájl:
+
+```csv
+10001;900120300115;20001;500001;MINTA FUVAR;ABC123;70001;DOBOZ;C001;
+20001;9001;DEMO100;MINTA LÖKHÁRÍTÓ;4;620EUR;4500000001;000010;70001;D001;
+20001;9001;DEMO100;MINTA LÖKHÁRÍTÓ;3;465.50EUR;4500000002;000020;70001;D001;
+```
+
+Ellenőrzések **[J]**, ahol más jelölés nincs:
+
+| Adat | Szabály |
+|---|---|
+| Sortípus | A záró jelölés első betűje; a mezők száma a típusnak megfelelő |
+| Beszállító azonosítója | A csatornán beállított azonosító **[K]**. Egy kolli egy tulajdonosé **[K]** |
+| Vevő azonosítója | Ha a csatornán be van állítva, egyeznie kell vele, a fejlécben és a tételben is |
+| Számla | A fejléc utolsó 8 számjegye érvényes dátum, az előtte álló rész egyezik a kolli tételeinek számlaszámával |
+| Szállítmány | Azonos szállítmányazonosítónál a szállító, a rendszám és a kezdőnap is azonos |
+| Kolli azonosítója | A fájlban egyedi. A tétel a saját kollija fejléce után áll, azonos azonosítóval és sorszámmal |
+| Cikkszám | Nagybetűsre alakul **[K]**; egy kolliban többször is szerepelhet, más beszerzési tétellel **[K]** |
+| Beszerzési dokumentum és tétel | Együtt a kollin belül egyedi; szövegként tárolódik, a vezető nullákkal |
+| Darabszám | Csak számjegyek, 1 és 2 147 483 647 között; `10,0` és `1e3` hibás |
+| Érték | Nem negatív szám, legfeljebb két tizedessel, pont vagy vessző tizedesjellel; utána háromjegyű pénznem. Ezres tagolás hibás |
+
+Tétel nélküli kollifejléc és fejléc nélküli kollitétel szerkezeti hiba.
 
 **Hibakezelés [J].** A validálás nem áll meg az első hibánál. Minden hiba tartalmazza a sor számát, a mezőt, a kapott értéket, a hibakódot és a magyar üzenetet. Szerkezeti hibánál (kódolás, hiányzó oszlop, üres fájl, méretkorlát) csak fájlszintű hiba készül. A fájlméret és a sorok száma korlátozott, alapértelmezés 5 MB és 2000 sor, mert az elfogadás minden érintett cikket zárol.
 
@@ -88,15 +110,15 @@ Tétel nélküli csomagfejléc és fejléc nélküli csomagtétel szerkezeti hib
 |---|---|---|
 | Ismeretlen cikkszám; a teljes fájl hibára fut **[K]** | `ITEM_UNKNOWN` | A beszerző létrehozza a cikket, utána a fájl újraindítható. A cikk további útja: `NEW_PART` zóna (`dontesek.md`) |
 | Kifutó vagy kivezetett cikk **[K]** | `ITEM_NOT_ACTIVE` | A küldő új fájlt ad, vagy a jogosult visszaállítja a cikket |
-| Ismeretlen tulajdonosjelölés, vagy a csatornán nem engedélyezett tulajdonos | `OWNER_MISMATCH` | Hibás vagy rossz csatornára küldött fájl, elvetés |
-| Már rögzített beszállítói számla **[K]** | `INVOICE_DUPLICATE` | A fájl elvetése; a szükséges módosítás a rendszeren kívül egyeztetve, lásd 3.3 |
+| Ismeretlen beszállító-azonosító, vagy eltérő vevőazonosító | `OWNER_MISMATCH`, `CUSTOMER_MISMATCH` | Hibás vagy rossz csatornára küldött fájl, elvetés |
+| Már rögzített beszállítói számla vagy szállítmány **[K]** | `INVOICE_DUPLICATE`, `SHIPMENT_DUPLICATE` | A fájl elvetése; a szükséges módosítás a rendszeren kívül egyeztetve, lásd 3.3 |
 
 **Felületi lista.** Csatorna, érintett tulajdonosok, fájlnév, érkezés, állapot, próbálkozások száma és a legutóbbi hibák. Az admin a `FAILED` fájlt újraindíthatja vagy indokkal elvetheti. A fájl tartalma a felületen nem szerkeszthető: hibás adatnál a küldő ad új fájlt **[J]**. A korábbi próbálkozások hibái megmaradnak. A csak saját tulajdonost látó felhasználó a közös fájlból kizárólag a saját tulajdonosának soraira vonatkozó hibákat látja; a nem azonosítható sorok hibáit csak a `stock.view_all` joggal rendelkezők **[J]**.
 
 ### 3.3 Avizó létrehozása és módosítása
 
-- Egy fájl egy szállítmányt hoz létre a csomagokkal együtt, és azon belül **tulajdonosonként egy avizót** `ANNOUNCED` állapotban **[J]**. A szállítmány, a számla és a csomag közös, a tétel mindig egy tulajdonos avizójához tartozik. Így az elkülönítés, a lezárás és a visszajelzés tulajdonosonként működik.
-- Egy beszállítói számla csak egyszer kerülhet be **[K]**; a kulcs a feladó és a számlaszám **[J]**. Egyedi kulcs is védi, így két egyszerre feldolgozott fájl közül is csak az egyik sikerül.
+- Egy fájl szállítmányonként **[K]**, azon belül tulajdonosonként egy avizót hoz létre `ANNOUNCED` állapotban **[J]**. A szállítmány közös lehet; a számla, a kolli és a tétel mindig egy tulajdonos avizójához tartozik. Így az elkülönítés, a lezárás és a visszajelzés tulajdonosonként működik.
+- Egy beszállítói számla és egy szállítmányazonosító tulajdonosonként csak egyszer kerülhet be **[K]**. Egyedi kulcs is védi, így két egyszerre feldolgozott fájl közül is csak az egyik sikerül.
 - **Módosító és törlő fájl nincs [K].** A módosítást a felek más csatornán intézik; kevés ilyen eset várható.
 - A rendszerben a módosítás az átvételkor eltérésként jelenik meg. A tévesen küldött, még meg nem kezdett szállítmányt a jogosult indokkal visszavonhatja; minden avizója `CANCELLED` lesz **[J]**. A visszavont szállítmány számlája foglalt marad, az árut kézi avizóval lehet átvenni az eredeti szállítmányra hivatkozva **[J]**.
 - **Feladónál maradt kolli.** Ritka anomália, az alkalmazás nem kezeli külön **[K]**: a kolli a befejezéskor hiányként jelenik meg, és más fájlban nem szerepel újra.
@@ -113,8 +135,9 @@ Tétel nélküli csomagfejléc és fejléc nélküli csomagtétel szerkezeti hib
 - Egy kolli tételei külön időpontban, több dolgozóval is készletre vehetők. A felület kollinként mutatja a haladást, például „12 sorból 8 készletre véve, 4 hátravan” **[K]**. Ez számított adat, nem külön tárolt állapot.
 - A már készletre vett tétel azonnal betárolható, nem vár a kolli többi sorára.
 - Tétel csak `ARRIVED` kolliból vehető készletre.
-- A tulajdonost az avizótétel adja, nem a cikk vonalkódja. Ha a kolliban két tulajdonosnak is van azonos vonalkódú cikke, a dolgozó a tételek közül választ.
-- **Vegyes kolli:** egy `RECEIVING` helyen csak egy tulajdonos készlete állhat **[K]**, ezért a különböző tulajdonosok tételeit külön `RECEIVING` helyre kell könyvelni és tenni.
+- A tulajdonost a kolli adja, nem a cikk vonalkódja.
+- **Többször szereplő cikk [K]:** ha egy cikk a kolliban több beszerzési tétellel szerepel, a dolgozó az összesített várt darabszámot látja, és egyszer igazol. A rendszer a darabokat a fájl sorrendjében osztja szét a tételek között; a hiány az utolsó tételeken, a többlet a legutolsón jelenik meg. Példa: 4+3+4+4+3+4 várt darabból 20 megvan, ekkor az utolsó tételen 2 darab a hiány.
+- **Tételérték [K]:** tárolódik, de csak `inbound.view_value` joggal olvasható. A raktári képernyőkön nem jelenik meg.
 
 | Eset | Rendszerválasz | Készlethatás |
 |---|---|---|
@@ -161,17 +184,17 @@ A `CLOSED` végleges. A később érkező árura kézi avizó készül, a késő
 | Gateway-művelet | Mikor hívja a készletmodul | Feladata |
 |---|---|---|
 | `hasOpenNotice` (létezik) | Kivezetés és felbontás, a cikk zárolása után | Van-e `ANNOUNCED`, `RECEIVING` vagy `DISCREPANCY` avizó a cikkre, az átvett mennyiségtől függetlenül |
-| Tétel feloldása | Átvétel elején, zárolás nélkül | A tétel azonosítójából megadja a tulajdonost és a cikket |
-| Tétel zárolása és ellenőrzése | A cikk és a tulajdonos zárolása után, könyvelés előtt | Zárolja az avizót és a tételt, ellenőrzi az állapotot és a többlet megerősítését, ellenőrzi, hogy a kolli `ARRIVED`; visszaadja az `advised` értékét |
-| Átvétel rögzítése | A `RECEIPT` könyvelése után | Létrehozza az átvételi sort, lépteti a tétel mennyiségeit |
+| Kolli feloldása | Átvétel elején, zárolás nélkül | A kolli azonosítójából megadja a tulajdonost |
+| Tételek zárolása és ellenőrzése | A cikk és a tulajdonos zárolása után, könyvelés előtt | Zárolja az avizót, a kollit és a cikk összes tételét a kolliban, ellenőrzi az állapotot és a többlet megerősítését, ellenőrzi, hogy a kolli `ARRIVED`; visszaadja az `advised` értékét |
+| Átvétel rögzítése | A `RECEIPT` könyvelése után | Létrehozza az átvételi sort, szétosztja a mennyiséget a tételek között, és lépteti a tételek mennyiségeit |
 | Javítás ellenőrzése és rögzítése | A 3.7 művelete közben | Ugyanez a javításra |
 
-**A `receive()` bemenete.** A kérésből csak az avizótétel azonosítója, a szkennelt hely, a darabszám, az állapot, a többlet megerősítése és a `request_id` jön. A tulajdonost, a cikket és az `advised` értéket a szerver az avizótételből olvassa. A szkennelt cikkkódot a modul a beolvasott csomag tételei között oldja fel tétellé. Egynél több találatnál a dolgozó választ.
+**A `receive()` bemenete.** A kérésből csak a kolli azonosítója, a szkennelt cikkkód, a szkennelt hely, a darabszám, az állapot, a többlet megerősítése és a `request_id` jön. A tulajdonost a szerver a kolliból, az `advised` értéket a tételekből olvassa. A szkennelt cikkkódot a modul a kolli tételeinek cikkei között oldja fel. Egy cikk a kolliban vagy csak avizált, vagy csak nem avizált tétellel szerepelhet.
 
 - `advised` = igaz, ha a tétel eredete `ADVISED`, vagyis `ACTIVE` cikkre befogadott fájlból származik. `UNADVISED` tételnél hamis, akkor is, ha a cikk éppen `ACTIVE`.
 - Az eredet a befogadáskor rögzül, a cikk későbbi állapotváltása nem módosítja.
 - Avizált tétel többlete is avizáltnak számít **[J]**.
-- A kérés lenyomatába a tétel azonosítója és a többlet megerősítése is beletartozik. A mozgás hivatkozása az avizótétel (`INBOUND_LINE`).
+- A kérés lenyomatába a kolli, a cikk és a többlet megerősítése is beletartozik. A mozgás hivatkozása a kolli (`INBOUND_PACKAGE`); a tételekre bontást az elosztás tárolja.
 
 **Zárolási sorrend [J].** Az avizó a meglévő sorrend végére kerül: tárhely → készletsor → feladat → jelzés → összerendelés → cikk → tulajdonos → **avizó → csomag → avizótétel**, mindegyik növekvő `id` szerint. Aki csak az avizót módosítja (befejezés, lezárás), csak azt zárolja.
 
@@ -298,19 +321,20 @@ A szállítmánynak nincs saját tárolt állapota, az avizóiból következik *
 
 ## 5. Adatigény
 
-**[J]** Minden tulajdonoshoz kötött entitásnál kötelező a tulajdonos, és összetett idegen kulcs védi **[K]**. A csatorna, a bejövő fájl, a szállítmány, a számla és a csomag több tulajdonosé is lehet, ezért nincs tulajdonosa; a csak saját tulajdonost látó felhasználó ezeket kizárólag a saját avizóján át, a többi tulajdonos adatai nélkül látja.
+**[J]** Minden tulajdonoshoz kötött entitásnál kötelező a tulajdonos, és összetett idegen kulcs védi **[K]**. A csatorna, a bejövő fájl és a szállítmány több tulajdonosé is lehet, ezért nincs tulajdonosa; a csak saját tulajdonost látó felhasználó ezeket kizárólag a saját avizóján át, a többi tulajdonos adatai nélkül látja.
 
 | Entitás | Kötelező adatok | Egyediség és szabály |
 |---|---|---|
-| Csatorna | engedélyezett tulajdonosok, irány, típus, elérés, mappa, fájlnévminta, teljességi módszer, aktív; bejövőnél oszlopleképezés és elválasztó | A titok a `config/local.php`-ban, itt csak a kulcsneve. SFTP-nél kiszolgálókulcs, FTPS-nél tanúsítvány-ellenőrzés kötelező **[K]** |
-| Bejövő fájl | csatorna, eredeti név, tárolt név, méret, SHA-256, állapot, próbálkozások száma, időpontok; sikernél a szállítmány | SHA-256 |
-| Fájlhiba | fájl, próbálkozás, kód, üzenet; sor, mező, kapott érték, ahol értelmezett | Csak bővíthető |
-| Szállítmány | eredet (`FILE`, `MANUAL`), várható nap, ha ismert; fájlból a bejövő fájl | Bejövő fájlonként egy |
-| Avizó | szállítmány, tulajdonos, állapot; lezáráskor vagy visszavonáskor felhasználó, időpont, megjegyzés | Szállítmány + tulajdonos |
-| Beszállítói számla | szállítmány, feladó, számlaszám | Feladó + számlaszám |
-| Csomag | szállítmány, számla, csomagazonosító, állapot; átvevő és időpont | Szállítmány + csomagazonosító |
-| Avizótétel | avizó, csomag, tulajdonos, cikk, eredet (`ADVISED`, `UNADVISED`), várt, átvett, ebből sérült és visszatartott mennyiség, leltárra váró különbség | Csomag + cikk. Mennyiség nem negatív; sérült + visszatartott ≤ átvett. Csomag nélkül talált áruhoz a jogosult gyűjtőcsomagot vesz fel |
-| Átvétel | tétel, tulajdonos, cikk, készletművelet, hely, mennyiség, készletállapot, állapot, felhasználó, időpont; javításnál indok, visszakönyvelő művelet, helyettesítő átvétel | A készletművelet egyedi |
+| Csatorna | engedélyezett tulajdonosok a beszállító-azonosítójukkal és a várt vevőazonosítóval; irány, típus, formátum, elérés, mappa, fájlnévminta, teljességi módszer, aktív | A titok a `config/local.php`-ban, itt csak a kulcsneve. SFTP-nél kiszolgálókulcs, FTPS-nél tanúsítvány-ellenőrzés kötelező **[K]** |
+| Bejövő fájl | csatorna, eredeti név, tárolt név, méret, SHA-256, állapot, próbálkozások száma, időpontok; elvetésnél felhasználó és indok | SHA-256 |
+| Fájlhiba | fájl, próbálkozás, kód, üzenet; sor, mező, kapott érték, tulajdonos, ahol értelmezett | Csak bővíthető |
+| Szállítmány | eredet (`FILE`, `MANUAL`), szállítmányazonosító; fájlból a bejövő fájl, a szállító, a rendszám és a kezdőnap | Bejövő fájl + szállítmányazonosító |
+| Avizó | szállítmány, tulajdonos, állapot; lezáráskor vagy visszavonáskor felhasználó, időpont, megjegyzés | Szállítmány + tulajdonos; tulajdonos + szállítmányazonosító |
+| Beszállítói számla | avizó, tulajdonos, számlaszám | Tulajdonos + számlaszám |
+| Kolli (csomag) | avizó, tulajdonos, számla, kolliazonosító, típus, sorszám, eredet, állapot; átvevő és időpont. Nem avizált kollinál a számla üres lehet | Avizó + kolliazonosító |
+| Avizótétel | avizó, csomag, tulajdonos, cikk, eredet (`ADVISED`, `UNADVISED`), beszerzési dokumentum és tétele, érték és pénznem; várt, átvett, ebből sérült és visszatartott mennyiség, leltárra váró különbség | Avizáltnál csomag + beszerzési dokumentum + tétel, nem avizáltnál csomag + cikk. Mennyiség nem negatív; sérült + visszatartott ≤ átvett. Csomag nélkül talált áruhoz a jogosult gyűjtőcsomagot vesz fel |
+| Átvétel | kolli, tulajdonos, cikk, készletművelet, mennyiség, állapot; javításnál indok, felhasználó, időpont, visszakönyvelő művelet, helyettesítő átvétel. A hely, a készletállapot, az átvevő és az időpont a készletműveletből olvasható | A készletművelet egyedi |
+| Átvétel elosztása | átvétel, avizótétel, mennyiség | Átvétel + tétel; csak bővíthető |
 | Ismeretlen áru jelzése | tulajdonos, avizó, leírás, mennyiség, jelző, állapot | – |
 | Outbox sor | tulajdonos, csatorna, típus, hivatkozás, fájlnév, tartalom, állapot, próbálkozások, következő időpont, utolsó hiba | Típus + hivatkozás |
 
@@ -322,7 +346,7 @@ A szállítmánynak nincs saját tárolt állapota, az avizóiból következik *
 - Az `AuditLog::record()` ma felhasználót és `request_id`-t feltételező hívásokra készült; a CLI-folyamathoz felhasználó nélküli változat kell.
 - Új jogosultságok, szerepkör-hozzárendelések és táblaszintű jogok migrációval és a `02_app_grants.sql` bővítésével.
 
-**Egyeztethetőség.** Teszt ellenőrzi, hogy minden tételnél az átvett mennyiség egyenlő a `VALID` és `COUNT_REQUESTED` átvételek összegével, és hogy ez megegyezik a tételre hivatkozó mozgások előjeles összegével. A `REVERSAL` is a tételre hivatkozik.
+**Egyeztethetőség.** Teszt ellenőrzi, hogy minden tételnél az átvett mennyiség egyenlő a `VALID` és `COUNT_REQUESTED` átvételekből rá osztott darabok összegével, minden átvételnél az elosztás összege egyenlő az átvétel mennyiségével, és hogy kollinként és cikkenként az átvett mennyiség megegyezik a kollira hivatkozó mozgások előjeles összegével. A `REVERSAL` is a kollira hivatkozik.
 
 ## 6. Kivételek kezelése
 
@@ -345,12 +369,12 @@ A 3. szakaszban részletezett esetek itt nem ismétlődnek. **[J]**
 
 **Bejövő fájl**
 
-- **AC-39** Adott egy hibátlan fájl két tulajdonos cikkeivel. Amikor feldolgozzák, akkor egy szállítmány és tulajdonosonként egy `ANNOUNCED` avizó jön létre, a fájl az `archive` mappába kerül, és nem jön létre készlet vagy mozgás.
+- **AC-39** Adott egy hibátlan fájl két szállítmánnyal. Amikor feldolgozzák, akkor szállítmányonként egy `ANNOUNCED` avizó jön létre, a fájl az `archive` mappába kerül, és nem jön létre készlet vagy mozgás. Ha bármelyik szállítmány hibás, egyik sem jön létre.
 - **AC-40** Adott egy átnevezésre váró vagy még növekvő méretű fájl. Amikor a letöltő fut, akkor a fájlhoz nem nyúl.
 - **AC-41** Adott egy `PROCESSED` fájl. Amikor azonos tartalom más néven érkezik, akkor az avizó nem változik, és új fájlrekord sem jön létre.
 - **AC-42** Adott egy fájl, amelynek 2. sorában ismeretlen a cikkszám, 3. sorában `10,5` a mennyiség. Amikor feldolgozzák, akkor avizó nem jön létre, a fájl `FAILED`, és mindkét hiba sorral és mezővel látható.
 - **AC-43** Adott egy `ITEM_UNKNOWN` hibájú fájl. Amikor a cikket létrehozzák és a fájlt újraindítják, akkor létrejön az avizó, és az előző próbálkozás hibái megmaradnak.
-- **AC-44** Adott egy csatorna, amelyen csak T1 és T2 engedélyezett. Amikor T3 cikkét is tartalmazó fájl érkezik rajta, akkor `OWNER_MISMATCH` a hiba, és egyik tulajdonosnál sem jön létre avizó.
+- **AC-44** Adott egy csatorna, amelyen csak T1 és T2 beszállító-azonosítója van beállítva. Amikor T3 kolliját is tartalmazó fájl érkezik rajta, akkor `OWNER_MISMATCH` a hiba, és egyik tulajdonosnál sem jön létre avizó.
 - **AC-45** Adott kisbetűs cikkszám a fájlban és nagybetűs a törzsben. Amikor feldolgozzák, akkor a tétel a meglévő cikkhez kötődik.
 - **AC-46** Adott egy feldolgozás, amely az avizó véglegesítése után, a fájl áthelyezése előtt megszakad. Amikor a folyamat újraindul, akkor a fájl `archive` helyre kerül, és második avizó nem jön létre.
 - **AC-47** Adott egy `warehouse_worker`. Amikor hibás fájlt indítana újra, akkor 403 a válasz.
@@ -359,9 +383,9 @@ A 3. szakaszban részletezett esetek itt nem ismétlődnek. **[J]**
 
 - **AC-48** Adott egy rögzített beszállítói számla. Amikor más tartalmú fájl ugyanazt a számlát is tartalmazza, akkor a teljes fájl `INVOICE_DUPLICATE`, és a meglévő avizó változatlan, bármilyen állapotú.
 - **AC-49** Adott egy szállítmány `ANNOUNCED` avizókkal. Amikor a `warehouse_manager` indokkal visszavonja, akkor minden avizója `CANCELLED`, és átvétel nem könyvelhető rá; átvett kolli után nem vonható vissza.
-- **AC-50** Adott két fájl azonos feladóval és számlaszámmal. Amikor egyszerre dolgozzák fel őket, akkor pontosan egy szállítmány jön létre.
+- **AC-50** Adott két fájl azonos tulajdonossal és számlaszámmal. Amikor egyszerre dolgozzák fel őket, akkor pontosan az egyikből jön létre avizó.
 - **AC-51** Adott egy `PHASING_OUT` cikk. Amikor új avizó érkezik rá, akkor a teljes fájl `ITEM_NOT_ACTIVE` hibára fut.
-- **AC-52** Adott egy fájl két számlával, ahol az egyik számla két csomagnál, és ugyanaz a cikk mindkét csomagban szerepel. Amikor feldolgozzák, akkor egy szállítmány jön létre két számlával, és a cikknek két külön tétele van.
+- **AC-52** Adott egy fájl, amelynek egyik kollijában ugyanaz a cikk két beszerzési tétellel, 4 és 3 darabbal szerepel. Amikor feldolgozzák, akkor két külön tétel jön létre. Amikor a dolgozó 6 darabot igazol, akkor egy `RECEIPT` készül, és a tételek átvett mennyisége 4 és 2.
 - **AC-53** Adott egy `PHASING_OUT` cikk készlet nélkül, nyitott avizóval. Amikor `DISCONTINUED` állapotot állítanának be, akkor a kérés elutasítva, és a válasz megnevezi az avizót.
 - **AC-54** Adott egy `ACTIVE` cikk. Amikor a befogadás és a `PHASING_OUT` beállítása egyszerre fut, akkor vagy a befogadás véglegesül előbb és az avizó érvényes, vagy a fájl `ITEM_NOT_ACTIVE`; `DISCONTINUED` cikkre nyitott, fájlból származó avizó egyik sorrendben sem marad.
 
@@ -384,9 +408,11 @@ A 3. szakaszban részletezett esetek itt nem ismétlődnek. **[J]**
 - **AC-82** Adott egy `EXPECTED` kolli. Amikor a dolgozó beolvassa, akkor `ARRIVED`, a szállítmány avizói `RECEIVING` állapotúak, és készlet vagy mozgás nem jön létre.
 - **AC-83** Adott egy átvett, 12 soros kolli. Amikor 8 sort készletre vesznek, akkor pontosan 8 `RECEIPT` van, a kolli haladása 8/12, a 8 sor készlete betárolható, a hátralévő 4 sor később is készletre vehető.
 - **AC-84** Adott egy `EXPECTED` kolli. Amikor tételt vennének belőle készletre, akkor a kérés elutasítva.
-- **AC-85** Adott egy kolli T1 és T2 tételével. Amikor T1 tételét R1-re könyvelik, majd T2 tételét is R1-re könyvelnék, akkor a második elutasítva; R2-re sikerül.
+- **AC-85** Adott T1 és T2 egy-egy kollija ugyanazon a kamionon. Amikor T1 áruját R1-re könyvelik, majd T2 áruját is R1-re könyvelnék, akkor a második elutasítva; R2-re sikerül.
 - **AC-86** Adott egy szállítmány T1 egyező és T2 hiányos avizójával. Amikor a dolgozó befejezi, akkor T1 avizója `CLOSED` egy visszajelzéssel, T2 avizója `DISCREPANCY` visszajelzés nélkül.
 - **AC-87** Adott egy `owner_user` T1-hez. Amikor közös szállítmányt, kollit vagy fájlhibát kér le, akkor T2 tételei, darabszámai és hibái nem szerepelnek a válaszban.
+
+- **AC-88** Adott egy tétel értékkel. Amikor `inbound.view_value` jog nélküli felhasználó kéri le, akkor a válasz az értéket és a pénznemet nem tartalmazza.
 
 **Javítás**
 
@@ -422,9 +448,13 @@ A 3. szakaszban részletezett esetek itt nem ismétlődnek. **[J]**
 | i | `NEW_PART` zóna | Minden cikk ide kerül, amelynek nincs standard tárhelye |
 | j | Méretek | A cikknél tároljuk; a helyet a `trouble_shooter` választja |
 | k | Beszerzők | `purchaser` a hozzárendelt tulajdonosokra, több a többhöz kapcsolattal; `purchasing_manager` minden tulajdonosra |
-| l | Több tulajdonos egy kamionon | Lehet, egy fájlban is; a tulajdonost a cikkszám azonosítója jelöli |
+| l | Több tulajdonos egy kamionon | Lehet, egy fájlban is; a tulajdonost a kollifejléc beszállító-azonosítója adja, ezért egy kolli egy tulajdonosé (2026-12-25) |
 | m | Csomagonkénti átvétel | A kolli átvétele és a tételek készletre vétele külön lépés |
 | n | Számla és kamion | Egy számla egy kamionon érkezik, egy kamionon több számla lehet; a feladónál maradt kollit az alkalmazás nem kezeli külön |
+| a | Fájlformátum | A 3.2 szerint, a mintafájl alapján; egy fájlban több szállítmány is lehet (2026-12-25) |
+| p | Kolliban többször szereplő cikk | A dolgozó az összesített darabszámot igazolja, a rendszer sorrendben osztja szét (2026-12-25) |
+| q | Tételérték | Tároljuk, külön jogosultsággal olvasható (2026-12-25) |
+| s | Kolli azonosítása | A kollin külső vonalkód vagy QR-kód és felirat is van, benne a fájlban érkező kolliazonosítóval (2026-12-25). Olvashatatlan kódnál a dolgozó a feliratról beírja **[J]** |
 
 ### Nyitott
 
@@ -432,7 +462,7 @@ A javaslat érvényes, amíg nincs döntés.
 
 | # | Kérdés | Javaslat |
 |---|---|---|
-| a | A fájl pontos mezői, kódolása; hol és hogyan szerepel a tulajdonos a cikkszámban; van-e a kamionnak azonosítója; egyedi és vonalkódos-e a csomagazonosító | A mintafájl alapján dől el |
+| r | Kik láthatják a tételértéket? | `purchaser`, `purchasing_manager`, `admin` |
 
 ### Nem kért ötletek
 

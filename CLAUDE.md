@@ -94,9 +94,9 @@ Hívási irány: Controller → Service → Repository → PDO. SQL csak Reposit
 ## Fájlinterfészek (kötelező)
 
 - Csak teljesen feltöltött fájl dolgozható fel (átnevezési konvenció vagy stabil méret). Útja: `inbound → processing → archive | error`.
-- Duplikációvédelem kétszer: a fájl SHA-256 lenyomata és az üzleti kulcs (szállítmánynál feladó + számlaszám, egyébként tulajdonos + külső bizonylatszám).
+- Duplikációvédelem kétszer: a fájl SHA-256 lenyomata és az üzleti kulcs (szállítmánynál tulajdonos + számlaszám és tulajdonos + szállítmányazonosító, egyébként tulajdonos + külső bizonylatszám).
 - Hibás fájl semmit nem könyvel részlegesen; a hiba sor- és mezőszinten naplózott, a felületen látható és újraindítható.
-- Bejövő szállítmányfájlban (egy fájl egy kamion) több tulajdonos cikke is lehet; a tétel tulajdonosát a cikkszám azonosítója jelöli. Csak a csatornán engedélyezett tulajdonos fogadható el, különben a teljes fájl hibás.
+- Bejövő kolli listában (formátuma: `docs/spec-02-beerkeztetes.md` 3.2) több kamion és több tulajdonos is lehet. A tulajdonost a kollifejléc beszállító-azonosítója adja, a csatorna beállítása szerint; egy kolli egy tulajdonosé. Ismeretlen azonosítónál a teljes fájl hibás.
 - Kimenő fájl outbox táblán át megy: a tranzakció csak sort ír, a küldést külön CLI-folyamat végzi. Tranzakció alatt tilos a hálózati művelet.
 - SFTP-nél kötelező a kiszolgálókulcs, FTPS-nél a tanúsítvány ellenőrzése. A küldés ideiglenes néven, majd átnevezéssel történik.
 - A cron-folyamatok zárral védettek a párhuzamos futás ellen.
@@ -158,7 +158,7 @@ php tests/run.php [szűrő]          # tesztek (külön tesztadatbázison)
 
 A zárójeles feltételezés érvényes, amíg nincs döntés; a döntés az előző szakaszba kerül.
 
-1. Milyen a bejövő és kimenő fájlok formátuma? (CSV, UTF-8, tulajdonosonként beállítható mezőleképezéssel)
+1. Milyen a kiszállítási megrendelés és a kimenő fájlok formátuma? (a megrendelés ismert mezői: `docs/dontesek.md`; a kimenő CSV, UTF-8)
 2. Ki üzemelteti az FTP-kiszolgálót? (az alkalmazás kliensként csatlakozik)
 3. A „secure FTP" SFTP vagy FTPS? (SFTP)
 4. Milyen eszközzel szkennelnek? (billentyűzetként működő vonalkódolvasó, folyamatos hálózattal)
