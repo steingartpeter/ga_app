@@ -21,6 +21,11 @@ final readonly class Deadline
         return hrtime(true) >= $this->expiresAt;
     }
 
+    public function hasAtLeast(int $seconds): bool
+    {
+        return $this->expiresAt - hrtime(true) >= $seconds * 1_000_000_000;
+    }
+
     /** Egy művelet korlátja: a hátralévő idő, de legalább 1 másodperc, mert a 0 a cURL-nél korlátlan. */
     public function secondsAtMost(int $limit): int
     {

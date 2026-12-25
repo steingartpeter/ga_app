@@ -1,0 +1,318 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Domain\Inbound;
+
+use App\Core\Repository;
+use App\Domain\Shared\Page;
+use PDO;
+
+/**
+ * Listák a felülethez. Minden lekérdezés a látható tulajdonosokra szűr: a NULL mindegyiket, az üres lista egyet sem
+ * jelent. A leltárra váró téves mennyiség nem számít átvettnek.
+ */
+final class InboundQueryRepository extends Repository
+{
+    private const string ACTUAL = '(l.received_quantity - l.count_pending_quantity)';
+    /** Kész a tétel, ha a várt mennyisége megvan; nem avizáltnál, ha bármennyit átvettek belőle. */
+    private const string LINE_DONE = self::ACTUAL . ' >= GREATEST(l.expected_quantity, 1)';
+
+    /** @param list<int>|null $ownerIds @return list<array<string, mixed>> a legújabb elöl */
+    public function shipments(?array $ownerIds, ?NoticeStatus $status, Page $page): array
+    {
+        [$filter, $parameters] = self::ownerFilter('n.owner_id', $ownerIds);
+        if ($status !== null) {
+            $filter .= ' AND n.status = :status';
+            $parameters['status'] = $status->value;
+        }
+
+        return $this->all(
+            "SELECT s.id, s.shipment_number, s.source, s.carrier_name, s.vehicle_plate, s.departed_on, s.created_at
+             FROM inbound_shipments s
+             WHERE EXISTS (SELECT 1 FROM inbound_notices n WHERE n.shipment_id = s.id{$filter})
+             ORDER BY s.id DESC " . self::limit($page),
+            $parameters,
+        );
+    }
+
+    /** @param list<int>|null $ownerIds @param list<int> $shipmentIds @return list<array<string, mixed>> */
+    public function noticesOf(?array $ownerIds, array $shipmentIds): array
+    {
+        return $this->notices($ownerIds, 'n.shipment_id', $shipmentIds);
+    }
+
+    /** @param list<int>|null $ownerIds @return array<string, mixed>|null */
+    public function notice(?array $ownerIds, int $noticeId): ?array
+    {
+        return $this->notices($ownerIds, 'n.id', [$noticeId])[0] ?? null;
+    }
+
+    /** @param list<int>|null $ownerIds @return array<string, mixed>|null */
+    public function package(?array $ownerIds, int $packageId): ?array
+    {
+        return $this->packages($ownerIds, 'p.id', $packageId)[0] ?? null;
+    }
+
+    /** @param list<int>|null $ownerIds @return list<array<string, mixed>> */
+    public function packagesOfNotice(?array $ownerIds, int $noticeId): array
+    {
+        return $this->packages($ownerIds, 'p.notice_id', $noticeId);
+    }
+
+    /** A meg nem érkezett kollik. @param list<int>|null $ownerIds @return list<array<string, mixed>> */
+    public function missingPackages(?array $ownerIds, int $shipmentId): array
+    {
+        return $this->packages($ownerIds, 'n.shipment_id', $shipmentId, " AND p.status = 'EXPECTED'");
+    }
+
+    /** Átvett kollik, amelyekből semmit nem vettek készletre. @param list<int>|null $ownerIds @return list<array<string, mixed>> */
+    public function packagesWithoutStock(?array $ownerIds, int $shipmentId): array
+    {
+        return $this->packages(
+            $ownerIds,
+            'n.shipment_id',
+            $shipmentId,
+            " AND p.status = 'ARRIVED' AND " . ReceiptRepository::PACKAGE_WITHOUT_STOCK,
+        );
+    }
+
+    /** @param list<int>|null $ownerIds @return list<array<string, mixed>> a fájl sorrendjében */
+    public function lines(?array $ownerIds, int $packageId): array
+    {
+        return $this->lineRows($ownerIds, 'p.id = :id', $packageId);
+    }
+
+    /**
+     * A várttól eltérő tételek az átvett kollikban, a könyvelés nélküli nem avizált tétel is; a meg nem érkezett kolli minden tétele hiány, ezért az csak a
+     * missingPackages() listájában szerepel.
+     *
+     * @param list<int>|null $ownerIds
+     * @return list<array<string, mixed>>
+     */
+    public function differingLines(?array $ownerIds, int $shipmentId): array
+    {
+        return $this->lineRows(
+            $ownerIds,
+            "n.shipment_id = :id AND p.status = 'ARRIVED' AND " . ReceiptRepository::LINE_DIFFERS,
+            $shipmentId,
+        );
+    }
+
+    /** @param list<int>|null $ownerIds @return list<array<string, mixed>> */
+    public function receipts(?array $ownerIds, int $packageId): array
+    {
+        [$filter, $parameters] = self::ownerFilter('r.owner_id', $ownerIds);
+
+        return $this->all(
+            "SELECT r.id, r.item_id, i.item_number, r.quantity, r.status, r.reported_quantity,
+                    r.replacement_receipt_id, r.correction_reason, r.corrected_at,
+                    m.stock_status, a.barcode AS location, u.display_name AS received_by, o.created_at AS received_at
+             FROM inbound_receipts r
+             JOIN items i ON i.id = r.item_id
+             JOIN stock_operations o ON o.id = r.stock_operation_id
+             JOIN stock_movements m ON m.operation_id = o.id
+             JOIN locations a ON a.id = m.location_id
+             JOIN users u ON u.id = o.user_id
+             WHERE r.package_id = :id{$filter} ORDER BY r.id",
+            ['id' => $packageId] + $parameters,
+        );
+    }
+
+    /** @param list<int>|null $ownerIds @return list<array<string, mixed>> */
+    public function unknownGoods(?array $ownerIds, int $shipmentId, bool $onlyOpen): array
+    {
+        [$filter, $parameters] = self::ownerFilter('g.owner_id', $ownerIds);
+
+        return $this->all(
+            "SELECT g.id, g.notice_id, g.owner_id, g.package_id, g.description, g.quantity, g.status, g.reported_at,
+                    g.resolution_note
+             FROM inbound_unknown_goods g JOIN inbound_notices n ON n.id = g.notice_id
+             WHERE n.shipment_id = :id{$filter}" . ($onlyOpen ? " AND g.status = 'OPEN'" : '') . ' ORDER BY g.id',
+            ['id' => $shipmentId] + $parameters,
+        );
+    }
+
+    // ---------------------------------------------------------------- Fájlok
+
+    /**
+     * Korlátozott felhasználó csak azt a fájlt látja, amelyben a saját avizója vagy hibasora szerepel.
+     *
+     * @param list<int>|null $ownerIds
+     * @return list<array<string, mixed>>
+     */
+    public function files(?array $ownerIds, ?InboundFileStatus $status, Page $page): array
+    {
+        [$filter, $parameters] = $this->fileFilter($ownerIds);
+        if ($status !== null) {
+            $filter .= ' AND f.status = :status';
+            $parameters['status'] = $status->value;
+        }
+
+        return $this->fileRows($filter, $parameters, self::limit($page));
+    }
+
+    /** @param list<int>|null $ownerIds @return array<string, mixed>|null */
+    public function file(?array $ownerIds, int $fileId): ?array
+    {
+        [$filter, $parameters] = $this->fileFilter($ownerIds);
+
+        return $this->fileRows("{$filter} AND f.id = :id", $parameters + ['id' => $fileId], '')[0] ?? null;
+    }
+
+    /** @param list<int>|null $ownerIds @param list<int> $fileIds @return list<array<string, mixed>> */
+    public function ownersOfFiles(?array $ownerIds, array $fileIds): array
+    {
+        [$filter, $parameters] = self::ownerFilter('w.id', $ownerIds);
+        [$files, $fileParameters] = self::inList('file', $fileIds);
+
+        return $this->all(
+            "SELECT x.file_id, w.id, w.code, w.name FROM (
+                 SELECT inbound_file_id AS file_id, owner_id FROM inbound_file_errors WHERE owner_id IS NOT NULL
+                 UNION
+                 SELECT s.inbound_file_id, n.owner_id FROM inbound_shipments s
+                 JOIN inbound_notices n ON n.shipment_id = s.id WHERE s.inbound_file_id IS NOT NULL
+             ) x JOIN owners w ON w.id = x.owner_id
+             WHERE x.file_id IN ({$files}){$filter} ORDER BY x.file_id, w.id",
+            $fileParameters + $parameters,
+        );
+    }
+
+    /**
+     * Tulajdonoshoz nem köthető hibasort csak a mindent látó kap.
+     *
+     * @param list<int>|null $ownerIds
+     * @return list<array<string, mixed>> a legutóbbi próbálkozás elöl
+     */
+    public function fileErrors(?array $ownerIds, int $fileId, Page $page): array
+    {
+        [$filter, $parameters] = self::ownerFilter('e.owner_id', $ownerIds);
+
+        return $this->all(
+            "SELECT e.id, e.attempt, e.owner_id, e.line_number, e.field, e.received_value, e.code, e.message, e.created_at
+             FROM inbound_file_errors e WHERE e.inbound_file_id = :id{$filter}
+             ORDER BY e.attempt DESC, e.id " . self::limit($page),
+            ['id' => $fileId] + $parameters,
+        );
+    }
+
+    // ---------------------------------------------------------------- Részlépések
+
+    /** @param list<int>|null $ownerIds @param list<int> $ids @return list<array<string, mixed>> */
+    private function notices(?array $ownerIds, string $column, array $ids): array
+    {
+        [$filter, $parameters] = self::ownerFilter('n.owner_id', $ownerIds);
+        [$list, $idParameters] = self::inList('id', $ids);
+
+        return $this->all(
+            "SELECT n.id, n.shipment_id, n.shipment_number, n.owner_id, w.code AS owner_code, w.name AS owner_name,
+                    n.status, n.original_notice_id, n.created_at, n.closed_at, n.closing_note,
+                    (SELECT COUNT(*) FROM inbound_packages p WHERE p.notice_id = n.id) AS package_count,
+                    (SELECT COUNT(*) FROM inbound_packages p WHERE p.notice_id = n.id AND p.status = 'ARRIVED')
+                        AS arrived_count
+             FROM inbound_notices n JOIN owners w ON w.id = n.owner_id
+             WHERE {$column} IN ({$list}){$filter} ORDER BY n.shipment_id, n.id",
+            $idParameters + $parameters,
+        );
+    }
+
+    /** @param list<int>|null $ownerIds @return list<array<string, mixed>> */
+    private function packages(?array $ownerIds, string $column, int $id, string $condition = ''): array
+    {
+        [$filter, $parameters] = self::ownerFilter('p.owner_id', $ownerIds);
+
+        return $this->all(
+            "SELECT p.id, p.notice_id, n.shipment_id, p.owner_id, p.package_number, p.package_type, p.sequence_number,
+                    v.invoice_number, p.origin, p.status, p.arrived_at,
+                    (SELECT COUNT(*) FROM inbound_lines l WHERE l.package_id = p.id) AS line_count,
+                    (SELECT COUNT(*) FROM inbound_lines l WHERE l.package_id = p.id AND " . self::LINE_DONE . ")
+                        AS received_line_count
+             FROM inbound_packages p
+             JOIN inbound_notices n ON n.id = p.notice_id
+             LEFT JOIN inbound_invoices v ON v.id = p.invoice_id
+             WHERE {$column} = :id{$condition}{$filter} ORDER BY p.id",
+            ['id' => $id] + $parameters,
+        );
+    }
+
+    /** @param list<int>|null $ownerIds @return list<array<string, mixed>> */
+    private function lineRows(?array $ownerIds, string $condition, int $id): array
+    {
+        [$filter, $parameters] = self::ownerFilter('l.owner_id', $ownerIds);
+
+        return $this->all(
+            'SELECT l.id, p.notice_id, l.package_id, p.package_number, l.owner_id, l.item_id, i.item_number,
+                    i.name AS item_name, i.status AS item_status, l.origin, l.purchase_order_number,
+                    l.purchase_order_line, l.expected_quantity, ' . self::ACTUAL . " AS received_quantity,
+                    l.damaged_quantity, l.on_hold_quantity, l.count_pending_quantity, l.value_amount, l.value_currency
+             FROM inbound_lines l
+             JOIN inbound_packages p ON p.id = l.package_id
+             JOIN inbound_notices n ON n.id = p.notice_id
+             JOIN items i ON i.id = l.item_id
+             WHERE {$condition}{$filter} ORDER BY p.id, l.id",
+            ['id' => $id] + $parameters,
+        );
+    }
+
+    /** @param array<string, int|string> $parameters @return list<array<string, mixed>> */
+    private function fileRows(string $filter, array $parameters, string $limit): array
+    {
+        return $this->all(
+            "SELECT f.id, c.code AS channel_code, f.original_name, f.status, f.attempt_count, f.received_at,
+                    f.finished_at, f.rejection_reason
+             FROM inbound_files f JOIN interface_channels c ON c.id = f.channel_id
+             WHERE 1 = 1{$filter} ORDER BY f.id DESC {$limit}",
+            $parameters,
+        );
+    }
+
+    /** @param list<int>|null $ownerIds @return array{string, array<string, int>} */
+    private function fileFilter(?array $ownerIds): array
+    {
+        if ($ownerIds === null) {
+            return ['', []];
+        }
+        [$errors, $errorParameters] = self::ownerFilter('e.owner_id', $ownerIds, 'error_owner');
+        [$notices, $noticeParameters] = self::ownerFilter('n.owner_id', $ownerIds, 'notice_owner');
+
+        return [
+            " AND (EXISTS (SELECT 1 FROM inbound_file_errors e WHERE e.inbound_file_id = f.id{$errors})
+                 OR EXISTS (SELECT 1 FROM inbound_shipments s JOIN inbound_notices n ON n.shipment_id = s.id
+                            WHERE s.inbound_file_id = f.id{$notices}))",
+            $errorParameters + $noticeParameters,
+        ];
+    }
+
+    /** @param list<int>|null $ownerIds @return array{string, array<string, int>} „ AND …” feltétel és paraméterei */
+    private static function ownerFilter(string $column, ?array $ownerIds, string $name = 'owner'): array
+    {
+        if ($ownerIds === null) {
+            return ['', []];
+        }
+        [$list, $parameters] = self::inList($name, $ownerIds);
+
+        return [" AND {$column} IN ({$list})", $parameters];
+    }
+
+    /** @param list<int> $ids @return array{string, array<string, int>} az üres lista egyetlen sorra sem illeszkedik */
+    private static function inList(string $name, array $ids): array
+    {
+        $parameters = [];
+        foreach ($ids as $index => $id) {
+            $parameters["{$name}_{$index}"] = $id;
+        }
+
+        return [$ids === [] ? 'NULL' : ':' . implode(', :', array_keys($parameters)), $parameters];
+    }
+
+    private static function limit(Page $page): string
+    {
+        return "LIMIT {$page->size} OFFSET {$page->offset()}";
+    }
+
+    /** @param array<string, int|string> $parameters @return list<array<string, mixed>> */
+    private function all(string $sql, array $parameters): array
+    {
+        return $this->execute($sql, $parameters)->fetchAll(PDO::FETCH_ASSOC);
+    }
+}

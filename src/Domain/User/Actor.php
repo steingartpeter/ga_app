@@ -39,6 +39,16 @@ final readonly class Actor
             || ($this->can(Permission::StockView) && in_array($ownerId, $this->ownerIds, true));
     }
 
+    /** Az olvasható tulajdonosok, listák szűréséhez. NULL: mindegyik; üres: egyik sem. @return list<int>|null */
+    public function visibleOwnerIds(): ?array
+    {
+        return match (true) {
+            $this->can(Permission::StockViewAll) => null,
+            $this->can(Permission::StockView) => $this->ownerIds,
+            default => [],
+        };
+    }
+
     /** Az item.manage csak a hozzárendelt tulajdonosokra szól, akkor is, ha a felhasználó mindenkiét olvashatja. */
     public function canManageItemsOf(int $ownerId): bool
     {

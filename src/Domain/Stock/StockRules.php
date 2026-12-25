@@ -107,6 +107,14 @@ final readonly class StockRules
         }
     }
 
+    /** A helyen a tulajdonos áruja áll, vagy az ő cikkéhez van rendelve. */
+    public function assertHeldBy(Location $location, int $ownerId): void
+    {
+        if ($location->ownerId !== $ownerId) {
+            throw self::notUsable($location);
+        }
+    }
+
     public function assertScanned(Location $expected, string $barcode): void
     {
         if ($expected->barcode !== $barcode) {

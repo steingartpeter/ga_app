@@ -57,4 +57,27 @@ enum ErrorCode: string
 
     case FileNotFound = 'FILE_NOT_FOUND';
     case FileStatusNotAllowed = 'FILE_STATUS_NOT_ALLOWED';
+    case ShipmentNotFound = 'SHIPMENT_NOT_FOUND';
+    case ShipmentExists = 'SHIPMENT_EXISTS';
+    case NoticeNotFound = 'NOTICE_NOT_FOUND';
+    case NoticeStatusNotAllowed = 'NOTICE_STATUS_NOT_ALLOWED';
+    case NoticeNotManual = 'NOTICE_NOT_MANUAL';
+    case NoticeHasReceipts = 'NOTICE_HAS_RECEIPTS';
+    case InvoiceExists = 'INVOICE_EXISTS';
+    case PackageNotFound = 'PACKAGE_NOT_FOUND';
+    case PackageExists = 'PACKAGE_EXISTS';
+    case PackageAlreadyArrived = 'PACKAGE_ALREADY_ARRIVED';
+    case PackageNotArrived = 'PACKAGE_NOT_ARRIVED';
+    case PackageHasReceipts = 'PACKAGE_HAS_RECEIPTS';
+    case ItemOnPackage = 'ITEM_ON_PACKAGE';
+    case ItemNotOnNotice = 'ITEM_NOT_ON_NOTICE';
+    case SurplusNotConfirmed = 'SURPLUS_NOT_CONFIRMED';
+    case ReceiptNotFound = 'RECEIPT_NOT_FOUND';
+    case ReceiptNotValid = 'RECEIPT_NOT_VALID';
+    case CountLocationRequired = 'COUNT_LOCATION_REQUIRED';
+    case UnknownGoodsNotFound = 'UNKNOWN_GOODS_NOT_FOUND';
+    case UnknownGoodsOpen = 'UNKNOWN_GOODS_OPEN';
+    case UnknownGoodsClosed = 'UNKNOWN_GOODS_CLOSED';
+    case MessageNotFound = 'MESSAGE_NOT_FOUND';
+    case MessageStatusNotAllowed = 'MESSAGE_STATUS_NOT_ALLOWED';
 }

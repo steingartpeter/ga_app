@@ -8,6 +8,7 @@ namespace App\Interface\Transport;
 final class RemoteName
 {
     private const int MAX_BYTES = 255;
+    private const string PARTIAL_SUFFIX = '.part';
 
     public static function isSafe(string $name): bool
     {
@@ -22,5 +23,13 @@ final class RemoteName
         if (!self::isSafe($name)) {
             throw new RemoteFileException('A távoli fájlnév nem megengedett karaktert vagy útvonalat tartalmaz.');
         }
+    }
+
+    /** A feltöltés ideiglenes neve; a kiterjesztése eltér, így a fogadó mintájára nem illeszkedik. */
+    public static function partial(string $name): string
+    {
+        self::assertSafe($name . self::PARTIAL_SUFFIX);
+
+        return $name . self::PARTIAL_SUFFIX;
     }
 }

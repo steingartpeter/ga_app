@@ -10,6 +10,8 @@ use App\Domain\Item\ItemService;
 use App\Domain\Location\LocationAssignmentRepository;
 use App\Domain\Location\LocationRepository;
 use App\Domain\Shared\AuditLog;
+use App\Domain\Shared\RequestExecutor;
+use App\Domain\Shared\RequestRepository;
 use App\Domain\Stock\Gateway\InboundGateway;
 use App\Domain\Stock\Gateway\InventoryGateway;
 use App\Domain\Stock\Gateway\OrderGateway;
@@ -47,8 +49,7 @@ final readonly class StockServices
 
         return new self(
             new StockMovementService(
-                $transactions,
-                new RequestRepository($pdo),
+                new RequestExecutor($transactions, new RequestRepository($pdo)),
                 $locks,
                 new StockRules($locks, $stock, $assignments),
                 new StockLedger($stock, new OperationRepository($pdo), $locations, $assignments),
@@ -64,6 +65,7 @@ final readonly class StockServices
                 $audit,
                 $picking,
                 $orders,
+                $inbound,
             ),
             new ItemService($transactions, $items, $owners, $locks, $closureCheck, $audit),
         );

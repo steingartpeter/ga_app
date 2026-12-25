@@ -56,7 +56,7 @@ Fájlcsatornák és beérkeztetés:
 | `interface_remote_files` | Távoli fájl legutóbb látott mérete és ideje | A „stabil méret” módszerhez; kitöltött `sha256` esetén a fájl már átvett, csak az eltávolítása van hátra |
 | `inbound_files`, `inbound_file_errors` | Letöltött fájlok és hibáik | SHA-256 szerint egyedi; a hibák csak bővíthetők |
 | `inbound_shipments` | Kamionok | Nincs tulajdonosa, mert közös lehet |
-| `inbound_notices` | Avizó: egy kamion egy tulajdonosra eső része | Ezen van az állapot |
+| `inbound_notices` | Avizó: egy kamion egy tulajdonosra eső része | Ezen van az állapot; az `original_notice_id` a korábban lezárt vagy visszavont avizóra mutat |
 | `inbound_invoices`, `inbound_packages`, `inbound_lines` | Számlák, kollik, tételek | |
 | `inbound_receipts` | Átvétel: egy kolli egy cikke, egy `RECEIPT` művelet | |
 | `inbound_receipt_lines` | Az átvett darabok elosztása a tételek között | Csak bővíthető |
@@ -104,6 +104,7 @@ erDiagram
     inbound_files ||--o{ inbound_file_errors : ""
     inbound_files |o--o{ inbound_shipments : ""
     inbound_shipments ||--|{ inbound_notices : "tulajdonosonként"
+    inbound_notices |o--o{ inbound_notices : "eredeti avizója"
     owners ||--o{ inbound_notices : ""
     inbound_notices ||--o{ inbound_invoices : ""
     inbound_notices ||--o{ inbound_packages : ""
@@ -118,6 +119,7 @@ erDiagram
     inbound_receipts |o--o| count_requests : "téves átvétel"
     inbound_notices ||--o{ inbound_unknown_goods : ""
     owners ||--o{ outbox_messages : ""
+    interface_channel_owners |o--o{ outbox_messages : ""
 ```
 
 A többi `users` hivatkozás (létrehozó, végrehajtó, lezáró) az áttekinthetőség miatt nem szerepel.
@@ -139,6 +141,8 @@ A többi `users` hivatkozás (létrehozó, végrehajtó, lezáró) az áttekinth
 **Átvétel és elosztás.** Ha egy cikk a kolliban több beszerzési tétellel szerepel, a dolgozó egyszer igazol, és egy készletművelet készül. A darabok tételekre bontását az `inbound_receipt_lines` tárolja, ezért a mozgásnapló a kollira hivatkozik, nem a tételre.
 
 **Avizó és kamion.** A kamion több tulajdonosé is lehet, ezért az állapot, a lezárás és minden további adat a tulajdonoshoz kötött avizón van. A `shipment_number` az avizón ismétlődik, hogy tulajdonosonként egyedi lehessen; az eltérést összetett idegen kulcs zárja ki.
+
+**Eredeti avizó.** Egy lezárt vagy visszavont szállítmány később érkező áruja kézi avizóval vehető át. A számla az eredeti avizón foglalt marad, ezért a kézi avizó nem ismételheti meg: az `original_notice_id` hivatkozik rá, és a visszajelzés ezen át találja meg a számlaszámot. Az összetett idegen kulcs miatt csak ugyanannak a tulajdonosnak az avizója lehet.
 
 **Feloldás új helyre.** Standard hely nélküli cikk feloldásánál az `unblock_to_new_part` értéke 1, ekkor a nyitott feladat célja `NEW_PART` típusú.
 
@@ -194,6 +198,9 @@ Ezekre teszt kell, mert hibás kód esetén az adatbázis nem jelez:
 18. A tételérték csak `inbound.view_value` joggal kerülhet válaszba.
 19. `NEW_PART` helyen álló készlet nem foglalható rendelésre, és csak standard hely nélküli cikk kerülhet oda.
 20. A visszakönyvelő művelet az átvétel saját műveletét fordítja vissza.
+21. A kolliazonosító a teljes szállítmányon egyedi; az adatbázis csak avizónként védi.
+22. Lezárt (`CLOSED`) avizóhoz pontosan egy `outbox_messages` sor tartozik, más állapotúhoz egy sem.
+23. Az avizó, a kolli, az átvétel és a kimenő sor állapotátmenetei (`spec-02`, 4. szakasz).
 
 Az 1. és a 2. pont egyeztető lekérdezései; mindkettőnek üres eredményt kell adnia:
 
@@ -225,15 +232,44 @@ Belépési pont: `App\Domain\Stock\StockServices::create()`; a műveletek a `Sto
 
 **Két egyidejű kérés azonos `request_id`-val.** A második az egyedi kulcson megvárja az elsőt. Ha az első véglegesít, a második az ő eredményét adja vissza, könyvelés nélkül. Ha az első visszagördül, a második hajtódik végre. Eltérő felhasználó, művelet vagy tartalom esetén `REQUEST_ID_REUSED` a válasz. Hibával végződő kérés nem foglal azonosítót.
 
-**Még hiányzó modulok.** A szedés, a rendelés, az avizó és a leltár állapotát a `Stock\Gateway` interfészei kérdezik le. Az avizókét az `Inbound\NoticeRepository` valósítja meg, ezt kell átadni a `StockServices::create()` hívásakor. A többit az `AbsentModules` helyettesíti: szerinte ilyen nincs, ezért nem akadályoz semmit. A modulok elkészültéig emiatt:
+**Még hiányzó modulok.** A szedés, a rendelés, az avizó és a leltár állapotát a `Stock\Gateway` interfészei kérdezik le. A beérkeztetését az `Inbound\ReceiptGateway` valósítja meg; a `StockServices::create()` hívásakor az `InboundServices::stockGateway()` eredményét kell átadni. A többit az `AbsentModules` helyettesíti: szerinte ilyen nincs, ezért nem akadályoz semmit. A modulok elkészültéig emiatt:
 
 - a foglalás oldása nem ellenőrzi, hogy az adott rendelés foglalta-e a mennyiséget, csak azt, hogy a nyitott zárolások foglalásához nem nyúl;
 - a kivezetés és a felbontás csak a készletet, a jelzéseket, a feladatokat, a nyitott avizókat és a standard hely `COUNTING` állapotát vizsgálja;
 - az áthelyezés indítása és a lehetetlen betárolás igazolása nem talál megkezdett szedést.
 
-**Még át nem vezetett szabályok.** A séma már ismeri, a kód még nem: a kollinkénti átvétel, a szállítmány lezárása, javítása és visszavonása, valamint a visszajelzés és a kimenő sor (`outbox_messages`) küldése. Addig a készletre vétel (`receive`) nem kötődik kollihoz.
+**Átvétel és javítás.** A `receive()` bemenete a kolli, a szkennelt cikkkód, a hely, a darabszám, az állapot és a többlet megerősítése. A tulajdonost a kolliból, az avizált jelleget a tételekből olvassa a szerver. A mozgás hivatkozása `INBOUND_PACKAGE`. A `correctReceipt()` egy tranzakcióban `RECEIPT` +m és `REVERSAL` −n műveletet könyvel; ha a különbség nincs szabadon az átvételi helyen, könyvelés nélkül `RECEIPT_ERROR` leltárkérést ír. Mindkettő a készletművelet tranzakciójában lépteti az átvételt és a tételeket.
 
 **Foglalás jogosultsága.** A `stock.reserve` szándékosan nincs a `permissions` táblában, így szerepkörhöz nem rendelhető: készletet csak az automatikus rendelésfeldolgozás foglalhat.
+
+## A beérkeztetés műveletei
+
+Belépési pont: `InboundServices::create()`. A `receiving` a raktári dolgozó műveletei (kolli átvétele és visszavonása, ismeretlen áru jelzése, átvétel befejezése), a `notices` a jogosulté (kézi szállítmány, kolli és tétel felvétele, lezárás, visszaadás, visszavonás), az `overview` a lekérdezések. Minden írás `request_id`-t kap, és ugyanúgy ismételhető, mint a készletműveletek.
+
+**Zárolás.** A sorrend folytatása: … → cikk → tulajdonos → avizó → kolli → tétel, mindegyik növekvő `id` szerint. Az avizó sora állítja sorba az átvételt, a javítást és a lezárást. Ami a cikkre új tételt vesz fel, előbb a cikket zárolja, ezért a kivezetéssel nem keresztezheti egymást.
+
+**Mennyiségek.** Az `inbound_lines.received_quantity` a könyvelt darab, a `count_pending_quantity` ebből a leltárra váró tévedés. A többlet vizsgálata, az elosztás, a haladás és a visszajelzés a kettő különbségével számol. A sérült és visszatartott darabból a tévedést a `CountPendingParts` vonja le, a felületen és a visszajelzésben azonosan.
+
+**Egyezés.** Az avizó megjegyzés nélkül csak akkor zárul le, ha nincs nem avizált tétele, minden avizált tétele pontosan, ép áruként érkezett, nincs leltárra váró javítás, és minden kolliból vettek készletre árut. A befejezés és az eltérések listája ugyanazt a feltételt használja (`ReceiptRepository::LINE_DIFFERS`, `PACKAGE_WITHOUT_STOCK`).
+
+**Lekérdezések.** A tulajdonosi szűrő az `Actor`-ból származik. Korlátozott felhasználó a közös szállítmányból és fájlból csak a saját avizóit, tételeit és hibasorait kapja, az elvetés indokát nem. A lezárás megjegyzése (`closing_note`) sem szerepel a válaszában. A `value_amount` és a `value_currency` kulcs `inbound.view_value` jog nélkül hiányzik a válaszból.
+
+**Ismert korlátok.**
+
+- Javításkor csak a javított átvétel elosztása számolódik újra. Ha ugyanarra a cikkre később másik átvétel is készült, a hiány nem feltétlenül az utolsó tételen jelenik meg; kollinként és cikkenként az összeg helyes.
+- Ha az eredeti avizónak több számlája van, a rá hivatkozó kézi avizó visszajelzésében a számlaszám üres.
+- **Megszakadt küldés és csatornacsere:** ha a küldés a feltöltés után, a nyugtázás előtt szakad meg, és közben a tulajdonos csatornáját lecserélik, ugyanaz a visszajelzés az új kiszolgálóra is kimegy, azonos néven és tartalommal.
+- **Kétértelmű kód betároláskor:** az átvétel a kollin belül, a betárolás és a többi készletművelet a tulajdonos teljes cikktörzsében oldja fel a kódot. Ha egy cikk vonalkódja egy másik cikk cikkszáma, az utóbbi átvehető, de a törzsadat javításáig nem tárolható be (`ITEM_AMBIGUOUS`).
+
+## A kimenő fájlok küldése
+
+Belépési pont: `php bin/send-outbox.php` cronból, saját `GET_LOCK` zárral. Kilépési kód: 0 minden esedékes küldés sikerült, 1 legalább egy küldés vagy csatorna hibára futott, 2 nem indult el, 3 már fut egy példány.
+
+**Sor létrehozása.** Az avizó lezárása ugyanabban a tranzakcióban ír `outbox_messages` sort, kész tartalommal és állandó fájlnévvel (`receipt-<avizó>-<lezárás>.csv`). A csatorna a tulajdonos legkisebb azonosítójú aktív `RECEIPT_FEEDBACK` csatornája. Ha még nincs ilyen, a sor csatorna nélkül vár, és a beállítás utáni futás rendeli hozzá.
+
+**Küldés.** A sor `SENDING` állapota és a próbálkozás száma véglegesül, mielőtt a feltöltés elindul; az eredmény külön tranzakció. A feltöltés `.part` végű ideiglenes néven történik, majd a korábbi azonos nevű fájl törlése után átnevezéssel. A megszakadt `SENDING` sort a következő futás sikertelen próbálkozásként várakozásba teszi, és később ugyanazon a néven küldi újra.
+
+**Hibák.** A várakozás `outbox_retry_seconds` (60 mp), és minden próbálkozás után kétszereződik `outbox_max_retry_seconds` (6 óra) értékig. `outbox_max_attempts` (10) próbálkozás után a sor `FAILED`; `interface.manage` joggal újraindítható, teljes próbálkozási kerettel. A csatorna hibája a csatorna többi sorát próbálkozás nélkül hagyja a következő futásra, egy fájl hibája a többit nem érinti. Az inaktivált csatorna várakozó sora, az újraindított is, a tulajdonos aktív csatornájára kerül; ha nincs ilyen, vár. Új küldés csak akkor indul, ha a csatorna időkeretéből legalább 30 másodperc (rövid keretnél a fele) hátravan.
 
 ## A bejövő fájlok feldolgozása
 

@@ -122,7 +122,7 @@ Tétel nélküli kollifejléc és fejléc nélküli kollitétel szerkezeti hiba.
 - Egy fájl szállítmányonként **[K]**, azon belül tulajdonosonként egy avizót hoz létre `ANNOUNCED` állapotban **[J]**. A szállítmány közös lehet; a számla, a kolli és a tétel mindig egy tulajdonos avizójához tartozik. Így az elkülönítés, a lezárás és a visszajelzés tulajdonosonként működik.
 - Egy beszállítói számla és egy szállítmányazonosító tulajdonosonként csak egyszer kerülhet be **[K]**. Egyedi kulcs is védi, így két egyszerre feldolgozott fájl közül is csak az egyik sikerül.
 - **Módosító és törlő fájl nincs [K].** A módosítást a felek más csatornán intézik; kevés ilyen eset várható.
-- A rendszerben a módosítás az átvételkor eltérésként jelenik meg. A tévesen küldött, még meg nem kezdett szállítmányt a jogosult indokkal visszavonhatja; minden avizója `CANCELLED` lesz **[J]**. A visszavont szállítmány számlája foglalt marad, az árut kézi avizóval lehet átvenni az eredeti szállítmányra hivatkozva **[J]**.
+- A rendszerben a módosítás az átvételkor eltérésként jelenik meg. A tévesen küldött, még meg nem kezdett szállítmányt a jogosult indokkal visszavonhatja; minden avizója `CANCELLED` lesz **[J]**. A visszavont szállítmány számlája foglalt marad, az árut kézi avizóval lehet átvenni az eredeti szállítmányra hivatkozva **[J]**. Ilyenkor a számla nem adható meg újra; a visszajelzésben az eredeti számla szerepel, ha pontosan egy volt.
 - **Feladónál maradt kolli.** Ritka anomália, az alkalmazás nem kezeli külön **[K]**: a kolli a befejezéskor hiányként jelenik meg, és más fájlban nem szerepel újra.
 
 ### 3.4 Tényleges átvétel
@@ -157,7 +157,8 @@ Tétel nélküli kollifejléc és fejléc nélküli kollitétel szerkezeti hiba.
 | Kifutó cikk nem avizált tételként, vagy kivezetett cikk | A rendszer kiírja, hogy az áru visszatartott | `RECEIPT`: +n `ON_HOLD` |
 | Más tulajdonos által használt, nem megfelelő típusú vagy állapotú hely | Elutasítás a `spec-01` 6. szakasza szerint | Nincs |
 
-- Nem avizált tétel várt mennyisége 0, ezért minden darabja eltérésként jelenik meg.
+- Nem avizált tétel várt mennyisége 0, ezért minden darabja eltérésként jelenik meg. Többlet-megerősítés nem kell hozzá, mert a felvétele már engedélyezés volt.
+- A csomagazonosító a szállítmányon belül egyedi, több tulajdonos esetén is.
 - Ha a szállítmány tulajdonosa nem állapítható meg, az áru nem vehető fel a rendszerbe, amíg a raktárvezető nem tisztázza **[J]**.
 - Az üres `RECEIVING` helyet az első könyvelés köti a tulajdonoshoz. Ha két tulajdonos áruját ugyanarra az üres helyre rakták le, a második könyvelés elutasítva, és az árut át kell vinni **[K]** az egy hely, egy tulajdonos szabály miatt.
 - Megszakításkor csak az igazolt részletek könyveltek; az avizó `RECEIVING` marad, más dolgozó folytathatja.
@@ -165,13 +166,18 @@ Tétel nélküli kollifejléc és fejléc nélküli kollitétel szerkezeti hiba.
 
 ### 3.5 Befejezés és lezárás
 
-A lezárás szereplői **[K]**, a részletek **[J]**. A dolgozó a szállítmányra adott „Átvétel kész” művelettel jelzi, hogy több áru nem várható. A rendszer ezután minden tulajdonos avizóját külön értékeli: az egyik lezárulhat akkor is, ha a másik eltérésre vár. A felület előtte kiírja a hiányzó kollikat és a még készletre nem vett tételeket. Készlethatás nincs. **Egyezés:** minden avizált tétel átvett mennyisége egyenlő a várttal, minden darab `AVAILABLE`, nincs átvett nem avizált tétel, nyitott jelzés és leltárra váró javítás.
+A lezárás szereplői **[K]**, a részletek **[J]**. A dolgozó a szállítmányra adott „Átvétel kész” művelettel jelzi, hogy több áru nem várható. A rendszer ezután minden tulajdonos avizóját külön értékeli: az egyik lezárulhat akkor is, ha a másik eltérésre vár. A felület előtte kiírja a hiányzó kollikat, az átvett, de könyvelés nélküli kollikat és a még készletre nem vett tételeket. Készlethatás nincs. **Egyezés**, ha mind teljesül:
+
+- minden avizált tétel átvett mennyisége egyenlő a várttal, és minden darab `AVAILABLE`;
+- nincs nem avizált tétel, akkor sem, ha még semmit nem könyveltek rá, vagy az átvételét nullára javították;
+- minden kolliból vettek készletre árut;
+- nincs nyitott ismeretlenáru-jelzés és leltárra váró javítás.
 
 | Helyzet | Eredmény |
 |---|---|
 | Egyezés | `CLOSED`, és ugyanabban a tranzakcióban létrejön a visszajelzés outbox sora |
 | Eltérés | `DISCREPANCY`: új átvétel nem könyvelhető, az avizó megjelenik az eltérések listáján |
-| Jogosult lezárja az eltérést | `CLOSED`, kötelező megjegyzéssel, visszajelzéssel. Nyitott ismeretlenáru-jelzés mellett nem zárható le |
+| Jogosult lezárja az eltérést | `CLOSED`, kötelező megjegyzéssel, visszajelzéssel. Nyitott ismeretlenáru-jelzés mellett nem zárható le. A megjegyzést csak a minden tulajdonost látó felhasználó olvashatja, mert más tulajdonost is megnevezhet |
 | Mégis érkezik vagy előkerül áru | A jogosult visszaadja `RECEIVING` állapotba |
 | A szállítmány egyáltalán nem érkezett meg | A jogosult `ANNOUNCED` állapotból teljes hiánnyal zárja le |
 
@@ -238,7 +244,7 @@ A napló nem módosítható **[K]**, ezért a javítás ellentétes mozgás. Jog
 | 90 darabot már betároltak | 10 | +90, −100 | 0 | 90 |
 | 100 darabot tároltak be, a standard hely könyv szerint 10-zel több | 0 | Nincs, leltárkérés | 0 | Könyvelt 100, jelentett 90 |
 
-**Ha a különbség nincs meg a `RECEIVING` helyen,** visszakönyvelés nem lehetséges. A jogosult megadja azt a helyet, ahová a téves mennyiség került; alapértelmezés a cikk standard helye. A rendszer leltárkérést hoz létre oda `RECEIPT_ERROR` okkal, és az átvételi soron rögzíti a leltárra váró különbséget. A készletet később a leltár `COUNT_ADJUST` mozgása javítja. A visszajelzésben már a javított mennyiség szerepel. A leltármodul elkészültéig a kérés nyitva marad.
+**Ha a különbség nincs meg a `RECEIVING` helyen,** visszakönyvelés nem lehetséges. A jogosult megadja azt a helyet, ahová a téves mennyiség került; alapértelmezés a cikk standard helye. Sérült vagy visszatartott árunál a helyet kötelező megadni. A rendszer leltárkérést hoz létre oda `RECEIPT_ERROR` okkal, és az átvételi soron rögzíti a leltárra váró különbséget. A készletet később a leltár `COUNT_ADJUST` mozgása javítja. A visszajelzésben már a javított mennyiség szerepel. A leltármodul elkészültéig a kérés nyitva marad.
 
 ### 3.8 Egyidejűség és ismétlés
 
@@ -266,9 +272,9 @@ A napló nem módosítható **[K]**, ezért a javítás ellentétes mozgás. Jog
 Egy visszajelzés készül, lezáráskor, SFTP-n **[K]**; a részletek **[J]**. A lezárás tranzakciója outbox sort ír a kész tartalommal; a küldést külön CLI-folyamat végzi **[K]**. A tulajdonos e-mailt nem kap **[K]**.
 
 - Tartalom tételenként: számlaazonosító, csomagazonosító, cikkszám, várt, összes átvett, ebből sérült és visszatartott mennyiség, lezárás ideje. Nem avizált tételnél a várt mennyiség 0.
-- Egy avizóról egy visszajelzés készül, állandó fájlnévvel. Küldés ideiglenes néven, majd átnevezéssel **[K]**.
+- Egy avizóról egy visszajelzés készül, állandó fájlnévvel. Küldés ideiglenes néven, majd átnevezéssel **[K]**. A fájlnév: `receipt-<avizó>-<lezárás UTC ideje>.csv`.
 - Ha a küldés sikerült, de a nyugtázás előtt megszakadt a folyamat, a fájl ugyanazon a néven megismétlődhet. A tulajdonosnak ezt a fájlnév alapján egyszer kell feldolgoznia.
-- Sikertelen küldés növekvő várakozással ismétlődik, a korlát után `FAILED`, és megjelenik az interfészhibák között. A lezárást és a készletet nem érinti.
+- Sikertelen küldés növekvő várakozással ismétlődik, a korlát után `FAILED`, és megjelenik az interfészhibák között. Alapbeállítás: 60 másodpercről kétszereződik, legfeljebb 6 óráig, 10 próbálkozással. Aktív csatorna hiányában a sor vár, új csatorna felvétele után azon megy ki. A lezárást és a készletet nem érinti.
 - Visszavont avizóról nem készül visszajelzés.
 
 ```csv
@@ -319,7 +325,7 @@ Nyitott: `ANNOUNCED`, `RECEIVING`, `DISCREPANCY`. **Éves leltár előtt [K]** m
 | Ismeretlen áru jelzése | `OPEN` → `RESOLVED`: átvették vagy a fuvarozó visszavitte, megjegyzéssel |
 | Outbox sor | `PENDING` → `SENDING` → `SENT`; hiba esetén `PENDING`, a korlát után `FAILED`; `FAILED` → `PENDING` kézi újraindítással; megszakadt `SENDING` → `PENDING` |
 
-A szállítmánynak nincs saját tárolt állapota, az avizóiból következik **[J]**. Csomag: `EXPECTED` → `ARRIVED` a kolli beolvasásakor; téves beolvasás visszavonható, amíg nincs készletre vett tétele **[J]**.
+A szállítmánynak nincs saját tárolt állapota, az avizóiból következik **[J]**. Csomag: `EXPECTED` → `ARRIVED` a kolli beolvasásakor; téves beolvasás visszavonható, amíg nincs készletre vett tétele **[J]**. A visszavonás az avizó állapotát nem változtatja.
 
 ## 5. Adatigény
 
@@ -360,7 +366,7 @@ A 3. szakaszban részletezett esetek itt nem ismétlődnek. **[J]**
 | Távoli kiszolgáló nem elérhető, vagy a kulcsa megváltozott | Nincs letöltés, a hiba megjelenik a listán, a többi csatorna feldolgozása folytatódik |
 | Zárolási időtúllépés vagy deadlock befogadáskor | Legfeljebb 3 próbálkozás **[K]**, utána a fájl `RECEIVED` marad, a következő futás folytatja; nem számít tartalmi hibának |
 | Rossz cikk szkennelése | „A cikk nem szerepel az avizón”, könyvelés nélkül; idegen tulajdonos azonos kódú cikke nem jelenik meg |
-| Egy kód az egyik cikk vonalkódja és egy másik cikkszáma | Elutasítás, az admin javítja a törzsadatot (`ITEM_AMBIGUOUS`) |
+| Egy kód az egyik cikk vonalkódja és egy másik cikkszáma | Elutasítás, az admin javítja a törzsadatot (`ITEM_AMBIGUOUS`). Készletre vételkor csak a kollin belüli kétértelműség számít |
 | `RECEIVING` hely megtelt | A dolgozó a következő részletet másik helyre könyveli; méretet a rendszer nem ismer |
 | `COUNTING`, `LOCKED` vagy `INACTIVE` átvételi hely | Elutasítás az ok megnevezésével |
 | Hálózati hiba igazoláskor | Az eszköz ugyanazzal a `request_id`-val ismétel |

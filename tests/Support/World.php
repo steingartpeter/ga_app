@@ -4,13 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
-use App\Domain\Inbound\NoticeRepository;
+use App\Domain\Inbound\NoticeStatus;
 use App\Domain\Shared\DomainException;
 use App\Domain\Shared\ErrorCode;
 use App\Domain\Stock\OperationResult;
 use App\Domain\Stock\Reference;
 use App\Domain\Stock\ReservationLine;
-use App\Domain\Stock\StockServices;
 use App\Domain\Stock\StockStatus;
 use App\Domain\User\Actor;
 use App\Domain\User\Permission;
@@ -20,7 +19,7 @@ use PDO;
 final class World
 {
     public readonly FakeModules $modules;
-    public readonly StockServices $services;
+    public readonly Services $services;
 
     /** @var array<string, int> vonalkód → azonosító */
     public array $locations = [];
@@ -36,18 +35,14 @@ final class World
 
     private int $users = 0;
 
+    private int $packages = 0;
+
     private ?Inbox $inbox = null;
 
     public function __construct(public readonly Environment $environment)
     {
-        $this->modules = new FakeModules(new NoticeRepository($environment->app));
-        $this->services = StockServices::create(
-            $environment->app,
-            $this->modules,
-            $this->modules,
-            $this->modules,
-            $this->modules,
-        );
+        $this->services = new Services($environment->app);
+        $this->modules = $this->services->modules;
     }
 
     // ---------------------------------------------------------------- Törzsadat
@@ -96,15 +91,21 @@ final class World
     {
         return $this->actors[$role] ??= match ($role) {
             'order' => new Actor($this->userId(), [Permission::StockReserve, Permission::StockViewAll]),
-            default => new Actor($this->userId(), array_map(
-                Permission::from(...),
-                $this->column(
-                    'SELECT p.code FROM permissions p JOIN role_permissions rp ON rp.permission_id = p.id
-                     JOIN roles r ON r.id = rp.role_id WHERE r.code = ?',
-                    [$role],
-                ),
-            )),
+            default => $this->actorOf($role),
         };
+    }
+
+    /** Szerepkör a megadott hozzárendelt tulajdonosokkal. */
+    public function actorOf(string $role, int ...$ownerIds): Actor
+    {
+        return new Actor($this->userId(), array_map(
+            Permission::from(...),
+            $this->column(
+                'SELECT p.code FROM permissions p JOIN role_permissions rp ON rp.permission_id = p.id
+                 JOIN roles r ON r.id = rp.role_id WHERE r.code = ?',
+                [$role],
+            ),
+        ), array_values($ownerIds));
     }
 
     /** Minden műveleti jog, de csak a felsorolt tulajdonosokra. */
@@ -134,9 +135,9 @@ final class World
 
     public function call(string $role, string $method, mixed ...$arguments): Call
     {
-        $isItemService = in_array($method, Operations::ITEM_METHODS, true);
+        $requestId = Services::takesRequestId($method) ? Call::newRequestId() : null;
 
-        return new Call($this->actor($role), $method, $arguments, $isItemService ? null : Call::newRequestId());
+        return new Call($this->actor($role), $method, $arguments, $requestId);
     }
 
     public function run(Call $call): mixed
@@ -176,6 +177,7 @@ final class World
         return $e;
     }
 
+    /** Készletre vétel egy saját, a végére valódi műveletekkel lezárt avizón. */
     public function receive(
         int $ownerId,
         int $itemId,
@@ -184,7 +186,115 @@ final class World
         StockStatus $status = StockStatus::Available,
         bool $advised = true,
     ): OperationResult {
-        return $this->do('warehouse_worker', 'receive', $ownerId, $itemId, $location, $quantity, $status, $advised);
+        $call = $this->receiveCall($ownerId, $itemId, $location, $quantity, $status, $advised);
+        $result = $this->run($call);
+        [$notice] = $this->rows(
+            'SELECT n.id, n.shipment_id FROM inbound_notices n JOIN inbound_packages p ON p.notice_id = n.id WHERE p.id = ?',
+            [$call->arguments[0]],
+        );
+        $finished = $this->do('warehouse_worker', 'finishReceiving', $notice['shipment_id']);
+        if ($finished->notices[$notice['id']] === NoticeStatus::Discrepancy) {
+            $this->do('trouble_shooter', 'closeDiscrepancy', $notice['id'], 'Rendben');
+        }
+
+        return $result;
+    }
+
+    /** Készletre vétel egy most létrejött, átvett kolliból; az avizó nyitva marad. */
+    public function receiveCall(
+        int $ownerId,
+        int $itemId,
+        string $location,
+        int $quantity,
+        StockStatus $status = StockStatus::Available,
+        bool $advised = true,
+    ): Call {
+        return $this->call(
+            'warehouse_worker',
+            'receive',
+            $this->package($ownerId, [[$itemId, $advised ? $quantity : 0]]),
+            $this->itemNumber($itemId),
+            $location,
+            $quantity,
+            $status,
+        );
+    }
+
+    /**
+     * Egykollis szállítmány fájl nélkül. Ha átvett, az avizó RECEIVING.
+     *
+     * @param list<array{int, int}> $lines cikk és várt mennyiség; 0: nem avizált tétel
+     * @return int a kolli
+     */
+    public function package(int $ownerId, array $lines, bool $arrived = true): int
+    {
+        $number = 'SZ-' . ++$this->packages;
+        $userId = $this->actor('warehouse_worker')->userId;
+        $shipmentId = $this->insert(
+            "INSERT INTO inbound_shipments (source, shipment_number, created_by) VALUES ('MANUAL', ?, ?)",
+            [$number, $userId],
+        );
+        $noticeId = $this->insert(
+            'INSERT INTO inbound_notices (shipment_id, shipment_number, owner_id, status) VALUES (?, ?, ?, ?)',
+            [$shipmentId, $number, $ownerId, $arrived ? 'RECEIVING' : 'ANNOUNCED'],
+        );
+        $invoiceId = $this->insert(
+            'INSERT INTO inbound_invoices (notice_id, owner_id, invoice_number) VALUES (?, ?, ?)',
+            [$noticeId, $ownerId, "SZLA-{$this->packages}"],
+        );
+        $packageId = $this->insert(
+            "INSERT INTO inbound_packages
+                 (notice_id, owner_id, invoice_id, package_number, sequence_number, origin, status, arrived_by, arrived_at)
+             VALUES (?, ?, ?, ?, 1, 'ADVISED', ?, ?, " . ($arrived ? 'UTC_TIMESTAMP(3)' : 'NULL') . ')',
+            [
+                $noticeId, $ownerId, $invoiceId, "K-{$this->packages}", $arrived ? 'ARRIVED' : 'EXPECTED',
+                $arrived ? $userId : null,
+            ],
+        );
+        foreach ($lines as $index => [$itemId, $expected]) {
+            $this->sql(
+                'INSERT INTO inbound_lines (package_id, owner_id, item_id, origin, purchase_order_number,
+                     purchase_order_line, expected_quantity, value_amount, value_currency)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                [
+                    $packageId, $ownerId, $itemId,
+                    ...($expected > 0
+                        ? ['ADVISED', '4500000001', sprintf('%06d', 10 * ($index + 1)), $expected, '12.50', 'EUR']
+                        : ['UNADVISED', null, null, 0, null, null]),
+                ],
+            );
+        }
+
+        return $packageId;
+    }
+
+    public function noticeOf(int $packageId): int
+    {
+        return $this->column('SELECT notice_id FROM inbound_packages WHERE id = ?', [$packageId])[0];
+    }
+
+    public function shipmentOf(int $packageId): int
+    {
+        return $this->column(
+            'SELECT n.shipment_id FROM inbound_packages p JOIN inbound_notices n ON n.id = p.notice_id WHERE p.id = ?',
+            [$packageId],
+        )[0];
+    }
+
+    public function noticeStatus(int $noticeId): string
+    {
+        return $this->column('SELECT status FROM inbound_notices WHERE id = ?', [$noticeId])[0];
+    }
+
+    /** @return list<int> a kolli tételeinek átvett mennyisége a fájl sorrendjében */
+    public function received(int $packageId): array
+    {
+        return $this->column('SELECT received_quantity FROM inbound_lines WHERE package_id = ? ORDER BY id', [$packageId]);
+    }
+
+    public function itemNumber(int $itemId): string
+    {
+        return $this->column('SELECT item_number FROM items WHERE id = ?', [$itemId])[0];
     }
 
     public function reserveCall(int $ownerId, int $itemId, int $quantity): Call
@@ -208,8 +318,7 @@ final class World
         isset($this->locations[$dock]) || $this->location($dock, 'RECEIVING');
         isset($this->locations[$location]) || $this->location($location, 'NEW_PART');
         $this->receive($ownerId, $itemId, $dock, $quantity);
-        $number = $this->column('SELECT item_number FROM items WHERE id = ?', [$itemId])[0];
-        $this->do('warehouse_worker', 'putAway', $dock, $number, $quantity, $location);
+        $this->do('warehouse_worker', 'putAway', $dock, $this->itemNumber($itemId), $quantity, $location);
     }
 
     public function assignCall(string $from, string $number, string $target): Call
@@ -284,6 +393,11 @@ final class World
             'SELECT l.barcode FROM location_assignments a JOIN locations l ON l.id = a.location_id WHERE a.item_id = ?',
             [$itemId],
         )[0] ?? null;
+    }
+
+    public function ownerId(string $code): int
+    {
+        return $this->column('SELECT id FROM owners WHERE code = ?', [$code])[0];
     }
 
     public function ownerOf(string $location): ?int
@@ -457,9 +571,11 @@ final class World
             WHERE NOT (l.owner_id <=> b.owner_id)
             SQL);
         $empty('a két helyet érintő művelet két sor, az egy helyet érintő egy', <<<'SQL'
-            SELECT o.id, o.movement_type, COUNT(m.id) AS line_count FROM stock_operations o
-            LEFT JOIN stock_movements m ON m.operation_id = o.id GROUP BY o.id, o.movement_type
-            HAVING line_count <> IF(o.movement_type IN ('RECEIPT', 'SCRAP'), 1, 2)
+            SELECT o.id, COALESCE(r.movement_type, o.movement_type) AS booked_type, COUNT(m.id) AS line_count
+            FROM stock_operations o
+            LEFT JOIN stock_operations r ON r.id = o.reverses_operation_id
+            LEFT JOIN stock_movements m ON m.operation_id = o.id GROUP BY o.id, booked_type
+            HAVING line_count <> IF(booked_type IN ('RECEIPT', 'SCRAP'), 1, 2)
             SQL);
         $empty('nyitott teljes áthelyezés mennyisége a forráshely teljes készlete', <<<'SQL'
             SELECT t.id FROM transfer_tasks t
@@ -470,7 +586,85 @@ final class World
             SELECT id FROM stock WHERE location_type = 'NEW_PART' AND (stock_status <> 'AVAILABLE' OR quantity = 0)
             SQL);
         $empty('minden véglegesített kérésnek van eredménye', 'SELECT id FROM processed_requests WHERE response IS NULL');
+        $this->assertInbound($empty);
         $this->assertReservations();
+    }
+
+    /** A docs/spec-02-beerkeztetes.md 5. szakaszának egyeztetése, és a 4. szakasz állapotainak összefüggései. */
+    private function assertInbound(callable $empty): void
+    {
+        $empty('a tétel átvett mennyisége az érvényes és leltárra váró átvételekből rá osztott darabok összege', <<<'SQL'
+            SELECT l.id FROM inbound_lines l
+            LEFT JOIN inbound_receipt_lines rl ON rl.line_id = l.id
+            LEFT JOIN inbound_receipts r ON r.id = rl.receipt_id AND r.status IN ('VALID', 'COUNT_REQUESTED')
+            LEFT JOIN stock_movements m ON m.operation_id = r.stock_operation_id
+            GROUP BY l.id, l.received_quantity, l.damaged_quantity, l.on_hold_quantity
+            HAVING l.received_quantity <> COALESCE(SUM(IF(r.id IS NULL, 0, rl.quantity)), 0)
+                OR l.damaged_quantity <> COALESCE(SUM(IF(m.stock_status = 'DAMAGED', rl.quantity, 0)), 0)
+                OR l.on_hold_quantity <> COALESCE(SUM(IF(m.stock_status = 'ON_HOLD', rl.quantity, 0)), 0)
+            SQL);
+        $empty('az átvétel mennyisége az elosztásának összege', <<<'SQL'
+            SELECT r.id FROM inbound_receipts r LEFT JOIN inbound_receipt_lines rl ON rl.receipt_id = r.id
+            GROUP BY r.id, r.quantity HAVING NOT (r.quantity <=> SUM(rl.quantity))
+            SQL);
+        $empty('kollinként és cikkenként az átvett mennyiség a kollira hivatkozó mozgások összege', <<<'SQL'
+            SELECT package_id, item_id, SUM(quantity) AS difference FROM (
+                SELECT package_id, item_id, received_quantity AS quantity FROM inbound_lines
+                UNION ALL
+                SELECT o.reference_id, m.item_id, -m.quantity FROM stock_operations o
+                JOIN stock_movements m ON m.operation_id = o.id WHERE o.reference_type = 'INBOUND_PACKAGE'
+            ) u GROUP BY package_id, item_id HAVING difference <> 0
+            SQL);
+        $empty('kollinként és cikkenként a leltárra váró mennyiség az átvételek eltérése', <<<'SQL'
+            SELECT package_id, item_id, SUM(quantity) AS difference FROM (
+                SELECT package_id, item_id, count_pending_quantity AS quantity FROM inbound_lines
+                UNION ALL
+                SELECT package_id, item_id, reported_quantity - quantity FROM inbound_receipts
+                WHERE status = 'COUNT_REQUESTED'
+            ) u GROUP BY package_id, item_id HAVING difference <> 0
+            SQL);
+        $empty('minden RECEIPT művelethez pontosan egy átvétel tartozik', <<<'SQL'
+            SELECT o.id FROM stock_operations o LEFT JOIN inbound_receipts r ON r.stock_operation_id = o.id
+            WHERE o.movement_type = 'RECEIPT' AND r.id IS NULL
+            SQL);
+        $empty('leltárra váró átvételhez egy RECEIPT_ERROR leltárkérés tartozik, máshoz nem', <<<'SQL'
+            SELECT r.id FROM inbound_receipts r LEFT JOIN count_requests c ON c.inbound_receipt_id = r.id
+            GROUP BY r.id, r.status HAVING COUNT(c.id) <> (r.status = 'COUNT_REQUESTED')
+            SQL);
+        $empty('lezárt avizóról pontosan egy visszajelzés készül, másról egy sem', <<<'SQL'
+            SELECT n.id FROM inbound_notices n
+            LEFT JOIN outbox_messages o ON o.message_type = 'RECEIPT_FEEDBACK' AND o.reference_id = n.id
+                AND o.owner_id = n.owner_id
+            GROUP BY n.id, n.status HAVING COUNT(o.id) <> (n.status = 'CLOSED')
+            SQL);
+        $empty('megjegyzés nélkül csak egyező avizó zárul le', <<<'SQL'
+            SELECT n.id FROM inbound_notices n JOIN inbound_packages p ON p.notice_id = n.id
+            LEFT JOIN inbound_lines l ON l.package_id = p.id
+            WHERE n.status = 'CLOSED' AND n.closing_note IS NULL
+            GROUP BY n.id, p.id
+            HAVING COALESCE(SUM(l.received_quantity), 0) = 0
+                OR SUM(l.origin = 'UNADVISED' OR l.received_quantity <> l.expected_quantity
+                       OR l.damaged_quantity + l.on_hold_quantity + l.count_pending_quantity > 0) > 0
+            SQL);
+        $empty('érvényes átvétel csak átvett kollin van', <<<'SQL'
+            SELECT r.id FROM inbound_receipts r JOIN inbound_packages p ON p.id = r.package_id
+            WHERE r.status <> 'REVERSED' AND p.status <> 'ARRIVED'
+            SQL);
+        $empty('meg nem kezdett avizónak nincs átvett kollija', <<<'SQL'
+            SELECT p.id FROM inbound_packages p JOIN inbound_notices n ON n.id = p.notice_id
+            WHERE n.status = 'ANNOUNCED' AND p.status = 'ARRIVED'
+            SQL);
+        $empty('egy cikk egy kolliban egyféle eredetű', <<<'SQL'
+            SELECT package_id, item_id FROM inbound_lines GROUP BY package_id, item_id HAVING COUNT(DISTINCT origin) > 1
+            SQL);
+        $empty('egy szállítmányon a kolliazonosító egyedi', <<<'SQL'
+            SELECT n.shipment_id, p.package_number FROM inbound_packages p JOIN inbound_notices n ON n.id = p.notice_id
+            GROUP BY n.shipment_id, p.package_number HAVING COUNT(*) > 1
+            SQL);
+        $empty('lezárt avizón nem marad nyitott ismeretlenáru-jelzés', <<<'SQL'
+            SELECT g.id FROM inbound_unknown_goods g JOIN inbound_notices n ON n.id = g.notice_id
+            WHERE g.status = 'OPEN' AND n.status IN ('CLOSED', 'CANCELLED')
+            SQL);
     }
 
     /** Foglalt mennyiség = rendelési foglalások + nyitott zárolási és feloldási feladatok; rendelésre csak standard helyen. */

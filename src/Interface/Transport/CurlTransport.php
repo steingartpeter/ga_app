@@ -19,6 +19,8 @@ abstract class CurlTransport implements Transport
 
     /** CURLE_REMOTE_FILE_NOT_FOUND; a PHP nem ad rá állandót. */
     private const int REMOTE_FILE_NOT_FOUND = 78;
+    /** CURLE_REMOTE_DISK_FULL; a PHP nem ad rá állandót. */
+    private const int REMOTE_DISK_FULL = 70;
 
     private const array FILE_ERRORS = [
         CURLE_FTP_ACCESS_DENIED,
@@ -27,6 +29,8 @@ abstract class CurlTransport implements Transport
         CURLE_WRITE_ERROR,
         CURLE_FILESIZE_EXCEEDED,
         self::REMOTE_FILE_NOT_FOUND,
+        self::REMOTE_DISK_FULL,
+        CURLE_FTP_COULDNT_STOR_FILE,
     ];
 
     private ?CurlHandle $handle = null;
@@ -133,6 +137,32 @@ abstract class CurlTransport implements Transport
                 $archivedName,
             ),
         ));
+    }
+
+    final public function upload(string $name, string $content): void
+    {
+        $partial = RemoteName::partial($name);
+        $offset = 0;
+        $this->run([
+            CURLOPT_URL => $this->url($partial),
+            CURLOPT_UPLOAD => true,
+            CURLOPT_INFILESIZE_LARGE => strlen($content),
+            CURLOPT_READFUNCTION => static function (CurlHandle $_, mixed $_file, int $length) use (
+                $content,
+                &$offset,
+            ): string {
+                $chunk = substr($content, $offset, $length);
+                $offset += strlen($chunk);
+
+                return $chunk;
+            },
+        ]);
+        $path = $this->remotePath($this->settings->directory, $name);
+        // Az SFTP-kiszolgálók többsége meglévő fájlra nem nevez át. A csillag miatt a hiányzó fájl törlése nem hiba.
+        $this->command([
+            ...array_map(static fn (string $command): string => "*{$command}", $this->deleteCommands($path)),
+            ...$this->renameCommands($this->remotePath($this->settings->directory, $partial), $path),
+        ]);
     }
 
     abstract protected function scheme(): string;

@@ -174,19 +174,20 @@ return static function (Suite $suite): void {
 
     $suite->integration('Átvétel csak RECEIVING helyre és csak aktív tulajdonosnak könyvelhető', static function (World $w): void {
         [$owner, $item] = $w->example();
-        $receive = static fn (string $to) => $w->call('warehouse_worker', 'receive', $owner, $item, $to, 1, StockStatus::Available, true);
+        $receive = static fn (string $to) => $w->receiveCall($owner, $item, $to, 1);
         foreach (['A', 'B', 'Z'] as $location) {
             $w->refused(ErrorCode::LocationWrongType, $receive($location));
         }
+        $call = $receive('R');
         $w->sql("UPDATE owners SET status = 'INACTIVE' WHERE id = ?", [$owner]);
-        $w->refused(ErrorCode::OwnerInactive, $receive('R'));
+        $w->refused(ErrorCode::OwnerInactive, $call);
     });
 
     $suite->integration('Egy RECEIVING helyen két tulajdonos áruja nem állhat', static function (World $w): void {
         $w->example();
         $t2 = $w->owner('T2');
-        $e = $w->refused(ErrorCode::LocationNotUsable, $w->call(
-            'warehouse_worker', 'receive', $t2, $w->item($t2, 'P-1'), 'R', 1, StockStatus::Available, true,
+        $e = $w->refused(ErrorCode::LocationNotUsable, $w->receiveCall(
+            $t2, $w->item($t2, 'P-1'), 'R', 1,
         ));
         Assert::notContains('T1', $e->getMessage());
     });
@@ -196,9 +197,7 @@ return static function (Suite $suite): void {
         $item = $w->item($owner, 'P-1');
         $w->location('R', 'RECEIVING');
         $w->receive($owner, $item, 'R', 2_147_483_647);
-        $w->refused(ErrorCode::QuantityLimitExceeded, $w->call(
-            'warehouse_worker', 'receive', $owner, $item, 'R', 1, StockStatus::Available, true,
-        ));
+        $w->refused(ErrorCode::QuantityLimitExceeded, $w->receiveCall($owner, $item, 'R', 1));
         Assert::same([2_147_483_647, 0], $w->stock($item, 'R'));
     });
 };

@@ -165,7 +165,7 @@ return static function (Suite $suite): void {
         $task = $w->resolveNoFit();
         Assert::same(null, $w->ownerOf('R'), 'Az R hely a rendszerben üres');
         $t2 = $w->owner('T2');
-        $receive = $w->call('warehouse_worker', 'receive', $t2, $w->item($t2, 'P-1'), 'R', 4, StockStatus::Available, true);
+        $receive = $w->receiveCall($t2, $w->item($t2, 'P-1'), 'R', 4);
         $e = $w->refused(ErrorCode::LocationNotUsable, $receive);
         Assert::notContains('T1', $e->getMessage() . json_encode($e->details));
 

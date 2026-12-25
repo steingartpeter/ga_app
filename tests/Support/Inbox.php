@@ -6,6 +6,7 @@ namespace Tests\Support;
 
 use App\Domain\Inbound\ImportReport;
 use App\Domain\Inbound\InboundServices;
+use App\Interface\Outbox\OutboxServices;
 
 /** A beérkeztetési tesztek saját ideiglenes tárolója és helyi csatornái. */
 final class Inbox
@@ -99,8 +100,14 @@ final class Inbox
     {
         return InboundServices::create(
             $this->world->environment->app,
-            array_replace_recursive(self::config($this->root), ['interface' => $this->settings]),
+            $this->currentConfig(),
         );
+    }
+
+    /** @return array<string, mixed> */
+    private function currentConfig(): array
+    {
+        return array_replace_recursive(self::config($this->root), ['interface' => $this->settings]);
     }
 
     public function run(): ImportReport
@@ -126,8 +133,33 @@ final class Inbox
         return new ImportCall($this->root, $fileId);
     }
 
+    /** Helyi kimenő csatorna a visszajelzésekhez. @return int a csatorna */
+    public function outboundChannel(string $code, int ...$ownerIds): int
+    {
+        $owners = [];
+        foreach ($ownerIds as $ownerId) {
+            $owners[$ownerId] = ["KI-{$ownerId}", null];
+        }
+
+        return $this->channel($code, $owners, [
+            'direction' => 'OUTBOUND', 'format' => 'RECEIPT_FEEDBACK', 'file_pattern' => null, 'completeness' => null,
+            'after_download' => null,
+        ]);
+    }
+
+    public function outbox(): OutboxServices
+    {
+        return OutboxServices::create($this->world->environment->app, $this->currentConfig());
+    }
+
     /** A bin/import.php futtatása a teszt mappáival. @param list<string> $php a PHP kapcsolói @return array{int, string} */
     public function command(array $php = [], string ...$arguments): array
+    {
+        return $this->script('import.php', $php, ...$arguments);
+    }
+
+    /** @param list<string> $php a PHP kapcsolói @return array{int, string} kilépési kód és kimenet */
+    public function script(string $name, array $php = [], string ...$arguments): array
     {
         $config = "{$this->root}/config.php";
         file_put_contents($config, '<?php return array_replace_recursive(require '
@@ -136,7 +168,7 @@ final class Inbox
                 'interface' => ['local_root' => "{$this->root}/remote"],
             ], true) . ');');
         $process = proc_open(
-            [PHP_BINARY, ...$php, __DIR__ . '/../../bin/import.php', ...$arguments],
+            [PHP_BINARY, ...$php, __DIR__ . "/../../bin/{$name}", ...$arguments],
             [1 => ['pipe', 'w'], 2 => ['redirect', 1]],
             $pipes,
             env_vars: ['GA_APP_LOCAL_CONFIG' => $config] + getenv(),

@@ -82,8 +82,12 @@ final readonly class Environment
         }
         $this->admin->beginTransaction();
         foreach (self::DATA_TABLES as $table) {
-            // A visszakönyvelés az eredeti műveletre mutat, ezért az újabb sor törlődik előbb.
-            $this->admin->exec("DELETE FROM {$table}" . ($table === 'stock_operations' ? ' ORDER BY id DESC' : ''));
+            // Önmagára mutató táblánál a hivatkozó sor törlődik előbb.
+            $this->admin->exec("DELETE FROM {$table}" . match ($table) {
+                'stock_operations', 'inbound_notices' => ' ORDER BY id DESC',
+                'inbound_receipts' => ' ORDER BY id',
+                default => '',
+            });
         }
         $this->admin->exec("DELETE FROM schema_migrations WHERE name LIKE '99%\\_test\\_probe.sql'");
         $this->admin->commit();

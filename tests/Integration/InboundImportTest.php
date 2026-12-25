@@ -213,10 +213,8 @@ return static function (Suite $suite): void {
             $w->inbox()->put('a.csv', Inbox::fixture());
             $w->inbox()->run();
             if ($status !== 'ANNOUNCED') {
-                $w->sql(
-                    "UPDATE inbound_notices SET status = ?, closed_by = ?, closed_at = UTC_TIMESTAMP(3), closing_note = 'Próba'",
-                    [$status, $w->userId()],
-                );
+                $method = $status === 'CLOSED' ? 'closeNotArrived' : 'cancelShipment';
+                $w->do('warehouse_manager', $method, $w->column('SELECT id FROM inbound_shipments')[0], 'Próba');
             }
             $before = $w->rows('SELECT n.*, l.id AS line_id, l.expected_quantity FROM inbound_notices n JOIN inbound_lines l ORDER BY l.id');
             foreach (['1:invoice_number:INVOICE_DUPLICATE' => ['500001' => '500009'], '1:shipment_number:SHIPMENT_DUPLICATE' => ['9001' => '9009']] as $error => $replace) {
@@ -483,10 +481,7 @@ return static function (Suite $suite): void {
         $e = $w->refused(ErrorCode::ItemNotClosable, $w->call('admin', 'changeStatus', $item, ItemStatus::Discontinued));
         Assert::same(['INBOUND_NOTICE'], $e->details['obstacles']);
         Assert::contains('500001', $e->getMessage());
-        $w->sql(
-            "UPDATE inbound_notices SET status = 'CLOSED', closed_by = ?, closed_at = UTC_TIMESTAMP(3)",
-            [$w->userId()],
-        );
+        $w->do('warehouse_manager', 'closeNotArrived', $w->column('SELECT id FROM inbound_shipments')[0], 'Próba');
         $w->do('admin', 'changeStatus', $item, ItemStatus::Discontinued);
     });
 

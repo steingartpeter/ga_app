@@ -12,6 +12,8 @@ final readonly class OperationResult
 {
     /**
      * @param int|null $operationId a könyvelt stock_operations sor; NULL, ha nem volt készletmozgás
+     * @param int|null $receiptId az inbound_receipts érvényes sora; nullára javított átvételnél a visszakönyvelt soré
+     * @param int|null $reversalOperationId a visszakönyvelő művelet; az $operationId ekkor a helyébe lépő átvételé
      * @param int|null $locationId ahová az áru könyvelődött, vagy amelyre a művelet vonatkozott
      */
     public function __construct(
@@ -25,6 +27,8 @@ final readonly class OperationResult
         public ?int $reportId = null,
         public ?int $countRequestId = null,
         public ?StockStatus $stockStatus = null,
+        public ?int $receiptId = null,
+        public ?int $reversalOperationId = null,
     ) {
     }
 
@@ -42,6 +46,8 @@ final readonly class OperationResult
             'report_id' => $this->reportId,
             'count_request_id' => $this->countRequestId,
             'stock_status' => $this->stockStatus?->value,
+            'receipt_id' => $this->receiptId,
+            'reversal_operation_id' => $this->reversalOperationId,
         ];
     }
 
@@ -59,6 +65,9 @@ final readonly class OperationResult
             $data['report_id'],
             $data['count_request_id'],
             $data['stock_status'] === null ? null : StockStatus::from($data['stock_status']),
+            // A korábban tárolt eredményekben még nincs meg.
+            $data['receipt_id'] ?? null,
+            $data['reversal_operation_id'] ?? null,
         );
     }
 }

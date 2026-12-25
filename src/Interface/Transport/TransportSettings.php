@@ -19,4 +19,19 @@ final readonly class TransportSettings
         public ?string $hostKeyFingerprint = null,
     ) {
     }
+
+    /** @param array<string, mixed> $row az interface_channels egy sora */
+    public static function fromRow(array $row): self
+    {
+        return new self(
+            $row['transport'],
+            $row['directory'],
+            $row['remote_archive_directory'],
+            $row['host'],
+            $row['port'] === null ? null : (int) $row['port'],
+            $row['username'],
+            $row['secret_key'],
+            $row['host_key_fingerprint'],
+        );
+    }
 }

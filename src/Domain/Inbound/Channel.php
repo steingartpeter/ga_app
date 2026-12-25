@@ -28,16 +28,7 @@ final readonly class Channel
         return new self(
             (int) $row['id'],
             $row['code'],
-            new TransportSettings(
-                $row['transport'],
-                $row['directory'],
-                $row['remote_archive_directory'],
-                $row['host'],
-                $row['port'] === null ? null : (int) $row['port'],
-                $row['username'],
-                $row['secret_key'],
-                $row['host_key_fingerprint'],
-            ),
+            TransportSettings::fromRow($row),
             $row['file_pattern'],
             $row['completeness'] === 'STABLE_SIZE',
             $row['after_download'] === 'ARCHIVE',

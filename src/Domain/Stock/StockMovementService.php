@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Domain\Stock;
 
 use App\Core\RetryTransaction;
-use App\Core\TransactionManager;
 use App\Domain\Item\ItemRepository;
 use App\Domain\Item\ItemStatus;
 use App\Domain\Location\Location;
@@ -17,9 +16,12 @@ use App\Domain\Shared\ConflictException;
 use App\Domain\Shared\ErrorCode;
 use App\Domain\Shared\Input;
 use App\Domain\Shared\NotFoundException;
+use App\Domain\Shared\RequestExecutor;
 use App\Domain\Shared\RequestId;
 use App\Domain\Shared\ValidationException;
+use App\Domain\Stock\Gateway\InboundGateway;
 use App\Domain\Stock\Gateway\OrderGateway;
+use App\Domain\Stock\Gateway\PackageReceipt;
 use App\Domain\Stock\Gateway\PickingGateway;
 use App\Domain\Tenant\OwnerRepository;
 use App\Domain\User\Actor;
@@ -34,22 +36,16 @@ use PDOException;
  * véglegesül. A zárolás előtti olvasás csak a zárolandó sorokat jelöli ki; ha közben
  * elavult, a tranzakció elölről indul.
  *
- * Ismételt request_id: a tranzakció első utasítása lefoglalja az azonosítót.
- * - Lezárult eredeti kérésnél az ismétlés a tárolt eredményt adja, új könyvelés nélkül.
- * - Két egyidejű kérésnél a második az egyedi kulcson megvárja az elsőt. Ha az véglegesít, a
- *   második annak eredményét adja vissza; ha visszagördül, a második hajtódik végre.
- *   Ha a várakozás túllépi a korlátot, három próbálkozás után BUSY_TRY_AGAIN a válasz.
- * - Más felhasználó, művelet vagy tartalom ugyanazzal az azonosítóval: REQUEST_ID_REUSED.
- * - A hibával végződő kérés nem foglal azonosítót, változatlanul megismételhető.
+ * Az ismételt request_id kezelését a RequestExecutor végzi.
  */
 final readonly class StockMovementService
 {
     private const string REASON_NO_FIT = 'NO_FIT';
     private const string REASON_TRANSFER_CANCELLED = 'TRANSFER_CANCELLED';
+    private const string REASON_RECEIPT_ERROR = 'RECEIPT_ERROR';
 
     public function __construct(
-        private TransactionManager $transactions,
-        private RequestRepository $requests,
+        private RequestExecutor $requests,
         private StockLocks $locks,
         private StockRules $rules,
         private StockLedger $ledger,
@@ -65,57 +61,65 @@ final readonly class StockMovementService
         private AuditLog $audit,
         private PickingGateway $picking,
         private OrderGateway $orders,
+        private InboundGateway $inbound,
     ) {
     }
 
     // ---------------------------------------------------------------- Átvétel és betárolás
 
     /**
-     * Tényleges átvétel RECEIVING helyre, a beérkeztetési modul belépési pontja.
+     * Egy cikk készletre vétele a kolliból RECEIVING helyre. A tulajdonost a kolli, az eredetet (avizált vagy sem) a
+     * tételei adják; a kérésből egyik sem jöhet.
      *
      * Kivezetett cikk, valamint kifutó cikk avizó nélkül AVAILABLE helyett ON_HOLD állapotot kap;
      * a könyvelt állapot az eredményben olvasható.
      *
-     * @param bool $advised a cikk ACTIVE állapotában befogadott avizóra érkezett-e
+     * @param bool $surplusConfirmed a dolgozó megerősítette, hogy a vártnál több áru érkezett
      */
     public function receive(
         Actor $actor,
         RequestId $requestId,
-        int $ownerId,
-        int $itemId,
+        int $packageId,
+        string $itemCode,
         string $receivingBarcode,
         int $quantity,
-        StockStatus $status,
-        bool $advised,
-        ?Reference $reference = null,
+        StockStatus $status = StockStatus::Available,
+        bool $surplusConfirmed = false,
     ): OperationResult {
         $actor->requireAny(Permission::ReceiptConfirm);
+        $itemCode = Input::text($itemCode, 'Cikk');
         $receivingBarcode = Input::text($receivingBarcode, 'Átvételi hely');
         Input::assertQuantity($quantity);
-        $payload = [
-            $ownerId, $itemId, $receivingBarcode, $quantity, $status->value, $advised, $reference?->type, $reference?->id,
-        ];
+        if ($status === StockStatus::OnHold) {
+            throw new ValidationException(
+                ErrorCode::InvalidInput,
+                'Átvételkor az áru ép vagy sérült lehet; a visszatartást a rendszer állapítja meg.',
+            );
+        }
+        $payload = [$packageId, $itemCode, $receivingBarcode, $quantity, $status->value, $surplusConfirmed];
 
         return $this->execute($actor, $requestId, 'receive', $payload, function (int $request) use (
             $actor,
-            $ownerId,
-            $itemId,
+            $packageId,
+            $itemCode,
             $receivingBarcode,
             $quantity,
             $status,
-            $advised,
-            $reference,
+            $surplusConfirmed,
         ): OperationResult {
-            $this->assertItemVisible($actor, $itemId, $ownerId);
+            $ownerId = $this->inbound->packageOwner($packageId);
+            if ($ownerId === null || !$actor->canSeeOwner($ownerId)) {
+                throw new NotFoundException(ErrorCode::PackageNotFound, 'A kolli nem található.');
+            }
+            $itemId = $this->packageItemId($ownerId, $packageId, $itemCode);
             $seen = $this->locationByBarcode($actor, $receivingBarcode);
 
             $location = $this->locks->locations([$seen->id])[$seen->id];
             $this->locks->stock($ownerId, [$itemId], [$location->id]);
             $context = $this->locks->items($ownerId, [$itemId])[$itemId];
-            if ($this->owners->lockIsActive($ownerId) !== true) {
-                throw new ConflictException(ErrorCode::OwnerInactive, 'A tulajdonos inaktív, áru nem vehető át.');
-            }
+            $this->assertOwnerActive($ownerId);
             $this->rules->assertSharedTarget($location, LocationType::Receiving, $ownerId);
+            $advised = $this->inbound->lockForReceipt($packageId, $itemId, $quantity, $surplusConfirmed);
 
             $unexpected = $context->item->status === ItemStatus::Discontinued
                 || ($context->item->status === ItemStatus::PhasingOut && !$advised);
@@ -123,7 +127,9 @@ final readonly class StockMovementService
                 $status = StockStatus::OnHold;
             }
             $operationId = $this->ledger->receive(
-                new Booking($request, $actor, MovementType::Receipt, $quantity, new MovementNote($reference)),
+                new Booking($request, $actor, MovementType::Receipt, $quantity, new MovementNote(
+                    self::packageReference($packageId),
+                )),
                 $ownerId,
                 $itemId,
                 $location,
@@ -137,6 +143,123 @@ final readonly class StockMovementService
                 $location->id,
                 operationId: $operationId,
                 stockStatus: $status,
+                receiptId: $this->inbound->recordReceipt($packageId, $itemId, $operationId, $quantity, $status),
+            );
+        });
+    }
+
+    /**
+     * Téves átvétel javítása kisebb mennyiségre (spec-02, 3.7): RECEIPT a valós, majd REVERSAL a teljes eredeti
+     * mennyiséggel. Ez a sorrend a részben már betárolt átvételnél is elvégezhető, mert a helyen csak a különbségnek
+     * kell meglennie. Ha az sincs ott, könyvelés nélkül leltárkérés készül arra a helyre, ahová az áru került.
+     *
+     * @param string|null $countBarcode a leltározandó hely; NULL esetén a cikk standard helye
+     */
+    public function correctReceipt(
+        Actor $actor,
+        RequestId $requestId,
+        int $receiptId,
+        int $actualQuantity,
+        string $reason,
+        ?string $countBarcode = null,
+    ): OperationResult {
+        $actor->requireAny(Permission::InboundResolve);
+        $reason = Input::text($reason, 'Javítás indoka', 500);
+        $countBarcode = $countBarcode === null ? null : Input::text($countBarcode, 'Leltározandó hely');
+        if ($actualQuantity !== 0) {
+            Input::assertQuantity($actualQuantity);
+        }
+        $payload = [$receiptId, $actualQuantity, $reason, $countBarcode];
+
+        return $this->execute($actor, $requestId, 'correct_receipt', $payload, function (int $request) use (
+            $actor,
+            $receiptId,
+            $actualQuantity,
+            $reason,
+            $countBarcode,
+        ): OperationResult {
+            $seen = $this->inbound->findReceipt($receiptId);
+            if ($seen === null || !$actor->canSeeOwner($seen->ownerId)) {
+                throw new NotFoundException(ErrorCode::ReceiptNotFound, 'Az átvétel nem található.');
+            }
+            [$ownerId, $itemId] = [$seen->ownerId, $seen->itemId];
+            $standardId = $this->assignments->findForItem($ownerId, $itemId)?->locationId;
+            $countId = $countBarcode === null ? null : $this->locationByBarcode($actor, $countBarcode)->id;
+            // Standard helyen csak ép áru állhat, ezért a sérült vagy visszatartott áru helyét meg kell adni.
+            if ($countId === null && $seen->status === StockStatus::Available) {
+                $countId = $standardId;
+            }
+
+            $locked = $this->locks->locations($countId === null ? [$seen->locationId] : [$seen->locationId, $countId]);
+            $location = $locked[$seen->locationId];
+            $this->locks->stock($ownerId, [$itemId], [$location->id]);
+            $context = $this->locks->items($ownerId, [$itemId])[$itemId];
+            if ($context->assignment?->locationId !== $standardId) {
+                throw new RetryTransaction('A cikk tárhelye időközben megváltozott.');
+            }
+            $this->assertOwnerActive($ownerId);
+            $receipt = $this->inbound->lockForCorrection($receiptId);
+            if ($actualQuantity >= $receipt->quantity) {
+                throw new ValidationException(
+                    ErrorCode::InvalidInput,
+                    "Az átvétel {$receipt->quantity} darabos, a javítás csak ennél kisebb mennyiségre szólhat. "
+                    . 'A többletet kiegészítő átvétellel kell könyvelni.',
+                );
+            }
+            $this->rules->assertMovable($context);
+
+            $row = $this->stock->lockByKey($ownerId, $itemId, $location->id, $receipt->status);
+            if ($row === null || $row->free() < $receipt->quantity - $actualQuantity) {
+                return $this->requestReceiptCount(
+                    $actor,
+                    $receipt,
+                    $actualQuantity,
+                    $reason,
+                    $countId === null ? null : $locked[$countId],
+                );
+            }
+            $this->rules->assertSource($location);
+
+            $note = static fn (?int $reverses): MovementNote => new MovementNote(
+                self::packageReference($receipt->packageId),
+                self::REASON_RECEIPT_ERROR,
+                $reason,
+                $reverses,
+            );
+            $operationId = $actualQuantity === 0 ? null : $this->ledger->receive(
+                new Booking($request, $actor, MovementType::Receipt, $actualQuantity, $note(null)),
+                $ownerId,
+                $itemId,
+                $location,
+                $receipt->status,
+            );
+            $reversalId = $this->ledger->remove(
+                new Booking(
+                    $request,
+                    $actor,
+                    MovementType::Reversal,
+                    $receipt->quantity,
+                    $note($receipt->operationId),
+                ),
+                $row,
+            );
+
+            return new OperationResult(
+                $ownerId,
+                $itemId,
+                $actualQuantity,
+                $location->id,
+                operationId: $operationId,
+                stockStatus: $receipt->status,
+                receiptId: $this->inbound->recordCorrection(
+                    $receipt,
+                    $actor->userId,
+                    $reason,
+                    $reversalId,
+                    $operationId,
+                    $actualQuantity,
+                ),
+                reversalOperationId: $reversalId,
             );
         });
     }
@@ -1214,60 +1337,23 @@ final readonly class StockMovementService
         array $payload,
         callable $work,
     ): OperationResult {
-        $hash = hash('sha256', json_encode($payload, JSON_THROW_ON_ERROR));
         try {
-            return $this->transactions->run(
-                function () use ($actor, $requestId, $action, $hash, $work): OperationResult {
-                    $request = $this->claimRequest($actor, $requestId, $action, $hash);
-                    $result = $work($request);
-                    $this->requests->saveResult($request, $result);
-
-                    return $result;
-                },
-            );
-        } catch (DuplicateRequest) {
-            return $this->originalResult($actor, $requestId, $action, $hash);
+            return OperationResult::fromArray($this->requests->run(
+                $actor,
+                $requestId,
+                $action,
+                $payload,
+                static fn (int $request): array => $work($request)->toArray(),
+            ));
         } catch (PDOException $e) {
             throw self::duplicateKeyError($e) ?? self::quantityLimitError($e) ?? $e;
         }
     }
 
-    private function claimRequest(Actor $actor, RequestId $requestId, string $action, string $hash): int
-    {
-        try {
-            return $this->requests->claim($requestId, $actor->userId, $action, $hash);
-        } catch (PDOException $e) {
-            throw self::isDuplicateKey($e) ? new DuplicateRequest(previous: $e) : $e;
-        }
-    }
-
-    private function originalResult(
-        Actor $actor,
-        RequestId $requestId,
-        string $action,
-        string $hash,
-    ): OperationResult {
-        $original = $this->requests->find($requestId);
-        if ($original === null || $original['response'] === null) {
-            throw new LogicException('A feldolgozott kérés eredménye hiányzik.');
-        }
-        if ($original['user_id'] !== $actor->userId
-            || $original['action'] !== $action
-            || !hash_equals($original['request_hash'], $hash)
-        ) {
-            throw new ConflictException(
-                ErrorCode::RequestIdReused,
-                'Ezt a kérésazonosítót már egy másik kérés használta. Indítsa újra a műveletet.',
-            );
-        }
-
-        return OperationResult::fromArray(json_decode($original['response'], true, flags: JSON_THROW_ON_ERROR));
-    }
-
     /** Az adatbázis végső védelme; a zárolások miatt a service ellenőrzése rendszerint előbb jelez. */
     private static function duplicateKeyError(PDOException $e): ?ConflictException
     {
-        if (!self::isDuplicateKey($e)) {
+        if (($e->errorInfo[1] ?? null) !== 1062) {
             return null;
         }
         $message = $e->getMessage();
@@ -1297,11 +1383,6 @@ final readonly class StockMovementService
             'A művelet után a készlet meghaladná a nyilvántartható legnagyobb darabszámot. Ellenőrizze a mennyiséget.',
             previous: $e,
         );
-    }
-
-    private static function isDuplicateKey(PDOException $e): bool
-    {
-        return ($e->errorInfo[1] ?? null) === 1062;
     }
 
     // ---------------------------------------------------------------- Rekordok feloldása és láthatósága
@@ -1354,13 +1435,48 @@ final readonly class StockMovementService
     {
         $ids = $this->items->idsByCode($ownerId, $code);
         if (count($ids) > 1) {
-            throw new ConflictException(
-                ErrorCode::ItemAmbiguous,
-                'A kód az egyik cikk vonalkódja és egy másik cikkszáma is. Jelezze az adminisztrátornak.',
-            );
+            throw self::itemAmbiguous();
         }
 
         return $ids[0] ?? throw new NotFoundException(ErrorCode::ItemNotFound, 'A cikk nem található.');
+    }
+
+    private static function itemAmbiguous(): ConflictException
+    {
+        return new ConflictException(
+            ErrorCode::ItemAmbiguous,
+            'A kód az egyik cikk vonalkódja és egy másik cikkszáma is. Jelezze az adminisztrátornak.',
+        );
+    }
+
+    /**
+     * A szkennelt kód feloldása a kolli cikkei között (spec-02, 3.6): a törzs másik cikkének azonos kódja nem számít.
+     * A kolliban nem szereplő cikket az InboundGateway::lockForReceipt() utasítja el, az avizó állapota után. A nem
+     * létező cikktől a details különbözteti meg, mert a teendő eltér.
+     */
+    private function packageItemId(int $ownerId, int $packageId, string $code): int
+    {
+        $ids = $this->items->idsByCode($ownerId, $code);
+        if ($ids === []) {
+            throw new ConflictException(
+                ErrorCode::ItemNotOnNotice,
+                'A cikk nem szerepel az avizón.',
+                ['known_item' => false],
+            );
+        }
+        $onPackage = $this->inbound->itemsOnPackage($packageId, $ids);
+        if (count($onPackage) > 1) {
+            throw self::itemAmbiguous();
+        }
+
+        return $onPackage[0] ?? $ids[0];
+    }
+
+    private function assertOwnerActive(int $ownerId): void
+    {
+        if ($this->owners->lockIsActive($ownerId) !== true) {
+            throw new ConflictException(ErrorCode::OwnerInactive, 'A tulajdonos inaktív, áru nem vehető át.');
+        }
     }
 
     private function assignedLocationId(int $ownerId, int $itemId): int
@@ -1423,6 +1539,48 @@ final readonly class StockMovementService
     }
 
     // ---------------------------------------------------------------- Részlépések
+
+    /** A téves mennyiség már elhagyta az átvételi helyet: a készletet a leltár javítja majd. */
+    private function requestReceiptCount(
+        Actor $actor,
+        PackageReceipt $receipt,
+        int $actualQuantity,
+        string $reason,
+        ?Location $countLocation,
+    ): OperationResult {
+        if ($countLocation === null) {
+            throw new ConflictException(
+                ErrorCode::CountLocationRequired,
+                'A különbség már nincs meg az átvételi helyen. Adja meg azt a helyet, ahová a téves mennyiség került.',
+            );
+        }
+        $this->rules->assertHeldBy($countLocation, $receipt->ownerId);
+        $countRequestId = $this->countRequests->add(
+            $receipt->ownerId,
+            $countLocation->id,
+            $receipt->itemId,
+            CountReason::ReceiptError,
+            null,
+            $actor->userId,
+            $receipt->id,
+        );
+        $this->inbound->recordCountRequested($receipt, $actor->userId, $reason, $actualQuantity);
+
+        return new OperationResult(
+            $receipt->ownerId,
+            $receipt->itemId,
+            $actualQuantity,
+            $countLocation->id,
+            countRequestId: $countRequestId,
+            stockStatus: $receipt->status,
+            receiptId: $receipt->id,
+        );
+    }
+
+    private static function packageReference(int $packageId): Reference
+    {
+        return new Reference('INBOUND_PACKAGE', $packageId);
+    }
 
     /** A cikk csak a saját standard helyére kerülhet; ha még nincs ilyen, NEW_PART helyre. */
     private function assertPutawayTarget(ItemContext $context, Location $target): void

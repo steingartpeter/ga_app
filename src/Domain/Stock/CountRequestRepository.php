@@ -15,16 +15,20 @@ final class CountRequestRepository extends Repository
         CountReason $reason,
         ?int $taskId,
         int $userId,
+        ?int $receiptId = null,
     ): int {
         return $this->insert(
-            'INSERT INTO count_requests (owner_id, location_id, item_id, reason_code, transfer_task_id, requested_by)
-             VALUES (:owner_id, :location_id, :item_id, :reason_code, :transfer_task_id, :requested_by)',
+            'INSERT INTO count_requests (owner_id, location_id, item_id, reason_code, transfer_task_id,
+                 inbound_receipt_id, requested_by)
+             VALUES (:owner_id, :location_id, :item_id, :reason_code, :transfer_task_id,
+                 :inbound_receipt_id, :requested_by)',
             [
                 'owner_id' => $ownerId,
                 'location_id' => $locationId,
                 'item_id' => $itemId,
                 'reason_code' => $reason->value,
                 'transfer_task_id' => $taskId,
+                'inbound_receipt_id' => $receiptId,
                 'requested_by' => $userId,
             ],
         );

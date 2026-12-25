@@ -104,6 +104,35 @@ final class LocalTransport implements Transport
         }
     }
 
+    public function upload(string $name, string $content): void
+    {
+        $path = $this->path($name);
+        $partial = $this->path(RemoteName::partial($name));
+        // Az unlink a hivatkozást törli, nem a célját; az „x” mód pedig hivatkozáson át nem hoz létre fájlt.
+        if (@lstat($partial) !== false && !@unlink($partial)) {
+            throw new RemoteFileException('A korábbi félkész fájl nem törölhető.');
+        }
+        $file = @fopen($partial, 'xb');
+        if ($file === false) {
+            throw new RemoteFileException('A fájl nem hozható létre a csatorna mappájában.');
+        }
+        $complete = false;
+        try {
+            // A címzettnek olvasnia kell: a csoport jogát a mappa beállítása adja, másoknak nincs hozzáférése.
+            $complete = @chmod($partial, 0640)
+                && @fwrite($file, $content) === strlen($content)
+                && fflush($file);
+        } finally {
+            $complete = fclose($file) && $complete;
+            if (!$complete) {
+                @unlink($partial);
+            }
+        }
+        if (!$complete || !@rename($partial, $path)) {
+            throw new RemoteFileException('A fájl nem írható a csatorna mappájába.');
+        }
+    }
+
     private function path(string $name): string
     {
         RemoteName::assertSafe($name);

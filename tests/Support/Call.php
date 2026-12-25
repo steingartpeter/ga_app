@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests\Support;
 
 use App\Domain\Shared\RequestId;
-use App\Domain\Stock\StockServices;
 use App\Domain\User\Actor;
 
 /** Egy szolgáltatáshívás adatként: megismételhető, más felhasználóval futtatható, külön folyamatnak átadható. */
@@ -16,7 +15,7 @@ final readonly class Call
         public Actor $actor,
         public string $method,
         public array $arguments,
-        /** Csak a készletmozgató szolgáltatásnál; a cikktörzs műveleteinél NULL. */
+        /** A cikktörzs műveleteinél NULL. */
         public ?RequestId $requestId,
     ) {
     }
@@ -26,11 +25,11 @@ final readonly class Call
         return new RequestId(vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex(random_bytes(16)), 4)));
     }
 
-    public function run(StockServices $services): mixed
+    public function run(Services $services): mixed
     {
-        return $this->requestId === null
-            ? $services->items->{$this->method}($this->actor, ...$this->arguments)
-            : $services->movements->{$this->method}($this->actor, $this->requestId, ...$this->arguments);
+        $identity = $this->requestId === null ? [$this->actor] : [$this->actor, $this->requestId];
+
+        return $services->owning($this->method)->{$this->method}(...$identity, ...$this->arguments);
     }
 
     public function by(Actor $actor): self

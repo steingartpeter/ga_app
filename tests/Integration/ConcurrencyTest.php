@@ -227,27 +227,34 @@ return static function (Suite $suite): void {
         $w->location('R', 'RECEIVING');
         $w->do('admin', 'changeStatus', $item, ItemStatus::PhasingOut);
 
-        return [
-            $item,
-            $w->call('admin', 'changeStatus', $item, ItemStatus::Discontinued),
-            $w->call('warehouse_worker', 'receive', $owner, $item, 'R', 5, StockStatus::Available, true),
-        ];
+        return [$owner, $item, $w->call('admin', 'changeStatus', $item, ItemStatus::Discontinued)];
     };
 
     $suite->integration('AC-28 Kivezetés és átvétel versenye, az átvétel az első: a kivezetés elutasítva', static function (World $w) use ($phasedOut): void {
-        [$item, $discontinue, $receive] = $phasedOut($w);
-        [$first, $second] = $w->race($receive, $discontinue);
+        [$owner, $item, $discontinue] = $phasedOut($w);
+        [$first, $second] = $w->race($w->receiveCall($owner, $item, 'R', 5), $discontinue);
         $first->assertSuccess();
         $second->assertRefused(ErrorCode::ItemNotClosable);
         Assert::same([5, 0], $w->stock($item, 'R'));
     });
 
-    $suite->integration('AC-31 Kivezetés és átvétel versenye, a kivezetés az első: az áru ON_HOLD', static function (World $w) use ($phasedOut): void {
-        [$item, $discontinue, $receive] = $phasedOut($w);
-        [$first, $second] = $w->race($discontinue, $receive);
+    $suite->integration('AC-31 Kivezetés és nem avizált tétel felvételének versenye, a kivezetés az első: az áru ON_HOLD', static function (World $w) use ($phasedOut, $noDeadlock): void {
+        [$owner, $item, $discontinue] = $phasedOut($w);
+        $package = $w->package($owner, []);
+        [$first, $second] = $outcomes = $w->race($discontinue, $w->call('trouble_shooter', 'addLine', $package, 'P-1'));
         $first->assertSuccess();
         $second->assertSuccess();
+        $noDeadlock($outcomes);
+        $w->do('warehouse_worker', 'receive', $package, 'P-1', 'R', 5);
         Assert::same([null, [5, 0]], [$w->stock($item, 'R'), $w->stock($item, 'R', 'ON_HOLD')]);
+    });
+
+    $suite->integration('AC-54 Kivezetés és nem avizált tétel felvételének versenye, a felvétel az első: a kivezetés elutasítva', static function (World $w) use ($phasedOut): void {
+        [$owner, , $discontinue] = $phasedOut($w);
+        $package = $w->package($owner, []);
+        [$first, $second] = $w->race($w->call('trouble_shooter', 'addLine', $package, 'P-1'), $discontinue);
+        $first->assertSuccess();
+        $second->assertRefused(ErrorCode::ItemNotClosable);
     });
 
     $suite->integration('Leltárzár mozgatás közben: a zárra váró betárolás a friss COUNTING állapotot látja', static function (World $w): void {

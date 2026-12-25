@@ -8,8 +8,8 @@ use App\Domain\Stock\Reference;
 
 /**
  * A még el nem készült modulok helyettesítője: nincs szedés, rendelés és leltár, ezért
- * egyik sem akadály, és nincs mit értesíteni. Az avizókat az Inbound\NoticeRepository kérdezi le; a
- * StockServices::create() InboundGateway paramétereként azt kell átadni.
+ * egyik sem akadály, és nincs mit értesíteni. A beérkeztetés csatlakozási pontja elkészült: a
+ * StockServices::create() InboundGateway paramétereként az InboundServices::stockGateway() eredményét kell átadni.
  *
  * Korlátai, amíg az adott modul el nem készül:
  * - a foglalás oldása nem ellenőrzi, hogy az adott rendelés foglalta-e a mennyiséget;

@@ -7,10 +7,12 @@ namespace Tests\Support;
 use App\Domain\Stock\Gateway\InboundGateway;
 use App\Domain\Stock\Gateway\InventoryGateway;
 use App\Domain\Stock\Gateway\OrderGateway;
+use App\Domain\Stock\Gateway\PackageReceipt;
 use App\Domain\Stock\Gateway\PickingGateway;
 use App\Domain\Stock\Reference;
+use App\Domain\Stock\StockStatus;
 
-/** A még hiányzó szedési, rendelési és leltármodul beállítható helyettesítője; az avizókat a valódi modul is nézi. */
+/** A még hiányzó szedési, rendelési és leltármodul beállítható helyettesítője; a beérkeztetés hívásai a valódi modult érik el. */
 final class FakeModules implements PickingGateway, OrderGateway, InboundGateway, InventoryGateway
 {
     public bool $startedPick = false;
@@ -66,6 +68,59 @@ final class FakeModules implements PickingGateway, OrderGateway, InboundGateway,
     public function openNoticeNumbers(int $ownerId, int $itemId): array
     {
         return $this->inbound->openNoticeNumbers($ownerId, $itemId);
+    }
+
+    public function packageOwner(int $packageId): ?int
+    {
+        return $this->inbound->packageOwner($packageId);
+    }
+
+    public function itemsOnPackage(int $packageId, array $itemIds): array
+    {
+        return $this->inbound->itemsOnPackage($packageId, $itemIds);
+    }
+
+    public function lockForReceipt(int $packageId, int $itemId, int $quantity, bool $surplusConfirmed): bool
+    {
+        return $this->inbound->lockForReceipt($packageId, $itemId, $quantity, $surplusConfirmed);
+    }
+
+    public function recordReceipt(int $packageId, int $itemId, int $operationId, int $quantity, StockStatus $status): int
+    {
+        $receiptId = $this->inbound->recordReceipt($packageId, $itemId, $operationId, $quantity, $status);
+        $this->failIfAsked();
+
+        return $receiptId;
+    }
+
+    public function findReceipt(int $receiptId): ?PackageReceipt
+    {
+        return $this->inbound->findReceipt($receiptId);
+    }
+
+    public function lockForCorrection(int $receiptId): PackageReceipt
+    {
+        return $this->inbound->lockForCorrection($receiptId);
+    }
+
+    public function recordCorrection(
+        PackageReceipt $receipt,
+        int $userId,
+        string $reason,
+        int $reversalOperationId,
+        ?int $operationId,
+        int $quantity,
+    ): int {
+        $id = $this->inbound->recordCorrection($receipt, $userId, $reason, $reversalOperationId, $operationId, $quantity);
+        $this->failIfAsked();
+
+        return $id;
+    }
+
+    public function recordCountRequested(PackageReceipt $receipt, int $userId, string $reason, int $quantity): void
+    {
+        $this->inbound->recordCountRequested($receipt, $userId, $reason, $quantity);
+        $this->failIfAsked();
     }
 
     public function hasOpenCount(int $ownerId, int $itemId, ?int $locationId): bool

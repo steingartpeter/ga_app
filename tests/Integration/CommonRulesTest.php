@@ -6,12 +6,11 @@ use App\Domain\Shared\DomainException;
 use App\Domain\Shared\ErrorCode;
 use App\Domain\Shared\ForbiddenException;
 use App\Domain\Shared\NotFoundException;
-use App\Domain\Stock\StockMovementService;
-use App\Domain\Item\ItemService;
 use Tests\Support\Assert;
 use Tests\Support\Call;
 use Tests\Support\InjectedFault;
 use Tests\Support\Operations;
+use Tests\Support\Services;
 use Tests\Support\Suite;
 use Tests\Support\World;
 
@@ -22,7 +21,7 @@ return static function (Suite $suite): void {
 
     $suite->unit('A közös szabályok tesztjei minden nyilvános service-metódust lefednek', static function (): void {
         $public = [];
-        foreach ([StockMovementService::class, ItemService::class] as $class) {
+        foreach (Services::CLASSES as $class) {
             foreach ((new ReflectionClass($class))->getMethods(ReflectionMethod::IS_PUBLIC) as $method) {
                 if (!$method->isConstructor()) {
                     $public[] = $method->getName();
@@ -195,9 +194,8 @@ return static function (Suite $suite): void {
         [, $item] = $w->example();
         $t2 = $w->owner('T2');
         $w->location('R2', 'RECEIVING');
-        $w->refused(ErrorCode::ItemNotFound, $w->call(
-            'warehouse_worker', 'receive', $t2, $item, 'R2', 1, \App\Domain\Stock\StockStatus::Available, true,
-        ));
+        $own = $w->package($t2, [[$w->item($t2, 'P-2'), 1]]);
+        $w->refused(ErrorCode::ItemNotOnNotice, $w->call('warehouse_worker', 'receive', $own, 'P-1', 'R2', 1));
         $w->refused(ErrorCode::ItemNotFound, $w->reserveCall($t2, $item, 1));
     });
 

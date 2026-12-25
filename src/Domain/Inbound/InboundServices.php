@@ -10,11 +10,15 @@ use App\Domain\Item\ItemRepository;
 use App\Domain\Location\LocationAssignmentRepository;
 use App\Domain\Location\LocationRepository;
 use App\Domain\Shared\AuditLog;
+use App\Domain\Shared\RequestExecutor;
+use App\Domain\Shared\RequestRepository;
+use App\Domain\Stock\Gateway\InboundGateway;
 use App\Domain\Stock\NoFitReportRepository;
 use App\Domain\Stock\StockLocks;
 use App\Domain\Stock\StockRepository;
 use App\Domain\Stock\TransferTaskRepository;
 use App\Domain\Tenant\OwnerRepository;
+use App\Interface\Outbox\OutboxRepository;
 use App\Interface\Parser\ColliListParser;
 use App\Interface\Storage\InboundStorage;
 use App\Interface\Transport\SecretStore;
@@ -29,7 +33,16 @@ final readonly class InboundServices
         public InboundImport $import,
         public InboundFileProcessor $processor,
         public InboundFileService $files,
+        public ReceivingService $receiving,
+        public NoticeService $notices,
+        public InboundOverview $overview,
     ) {
+    }
+
+    /** A készletmodul csatlakozási pontja; a StockServices::create() paramétere. */
+    public static function stockGateway(PDO $pdo): InboundGateway
+    {
+        return new ReceiptGateway(new NoticeRepository($pdo), new ReceiptRepository($pdo));
     }
 
     /** @param array<string, mixed> $config a config/config.php teljes tartalma */
@@ -40,7 +53,19 @@ final readonly class InboundServices
         $files = new InboundFileRepository($pdo);
         $channels = new ChannelRepository($pdo);
         $items = new ItemRepository($pdo);
+        $owners = new OwnerRepository($pdo);
         $audit = new AuditLog($pdo);
+        $notices = new NoticeRepository($pdo);
+        $receipts = new ReceiptRepository($pdo);
+        $countPending = new CountPendingParts($receipts);
+        $unknownGoods = new UnknownGoodsRepository($pdo);
+        $requests = new RequestExecutor($transactions, new RequestRepository($pdo));
+        $noticeLocks = new NoticeLocks($notices);
+        $transitions = new NoticeTransitions(
+            $notices,
+            new ReceiptFeedback($receipts, $countPending, new OutboxRepository($pdo)),
+            $audit,
+        );
         $storage = new InboundStorage($config['storage_root']);
         $locks = new StockLocks(
             new LocationRepository($pdo),
@@ -54,7 +79,7 @@ final readonly class InboundServices
             $transactions,
             $files,
             $channels,
-            new NoticeImporter($locks, $items, new OwnerRepository($pdo), new NoticeRepository($pdo)),
+            new NoticeImporter($locks, $items, $owners, $notices),
             new ColliListParser($settings['max_file_bytes'], $settings['max_file_lines']),
             $storage,
         );
@@ -81,6 +106,20 @@ final readonly class InboundServices
             ),
             $processor,
             new InboundFileService($transactions, $files, $audit),
+            new ReceivingService($requests, $notices, $noticeLocks, $transitions, $receipts, $unknownGoods, $audit),
+            new NoticeService(
+                $requests,
+                $notices,
+                $noticeLocks,
+                $transitions,
+                $receipts,
+                $unknownGoods,
+                $locks,
+                $items,
+                $owners,
+                $audit,
+            ),
+            new InboundOverview(new InboundQueryRepository($pdo), $countPending),
         );
     }
 }

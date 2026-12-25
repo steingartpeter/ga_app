@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Domain\Stock;
+namespace App\Domain\Shared;
 
 use RuntimeException;
 

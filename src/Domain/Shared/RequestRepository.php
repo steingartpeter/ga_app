@@ -2,10 +2,9 @@
 
 declare(strict_types=1);
 
-namespace App\Domain\Stock;
+namespace App\Domain\Shared;
 
 use App\Core\Repository;
-use App\Domain\Shared\RequestId;
 
 final class RequestRepository extends Repository
 {
@@ -19,11 +18,12 @@ final class RequestRepository extends Repository
         );
     }
 
-    public function saveResult(int $id, OperationResult $result): void
+    /** @param array<string, mixed> $result */
+    public function saveResult(int $id, array $result): void
     {
         $this->execute(
             'UPDATE processed_requests SET response = :response WHERE id = :id',
-            ['response' => json_encode($result->toArray(), JSON_THROW_ON_ERROR), 'id' => $id],
+            ['response' => json_encode($result, JSON_THROW_ON_ERROR), 'id' => $id],
         );
     }
 

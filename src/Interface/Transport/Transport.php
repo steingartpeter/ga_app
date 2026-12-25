@@ -32,4 +32,12 @@ interface Transport
      * @throws TransportException
      */
     public function archive(string $name, string $archivedName): void;
+
+    /**
+     * Feltöltés ideiglenes néven, majd átnevezés: a végleges néven csak teljes fájl jelenhet meg. Bizonytalan küldés
+     * után ugyanazzal a névvel ismételhető, a korábbi félkész és kész példányt lecseréli.
+     *
+     * @throws TransportException
+     */
+    public function upload(string $name, string $content): void;
 }

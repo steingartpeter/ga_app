@@ -36,11 +36,16 @@ $config = [
         'local_root' => '',
         // Ennél nagyobb fájl le sem töltődik. A tartalom korlátja kisebb, hogy a túl nagy fájlról is látható hiba készüljön.
         'max_download_bytes' => 20 * 1024 * 1024,
-        // Egy csatorna futásonkénti korlátja; a maradék a következő futásban jön, a korlát elérése a naplóban látszik.
+        // Egy bejövő vagy kimenő csatorna futásonkénti korlátja; a maradék a következő futásé, a korlát elérése naplózott.
         'max_files_per_channel' => 200,
         'max_seconds_per_channel' => 300,
         'max_file_bytes' => 5 * 1024 * 1024,
         'max_file_lines' => 2000,
+        // Kimenő küldés: ennyi sikertelen próbálkozás után végleges a hiba, és kézi újraindítás kell. A várakozás az első
+        // hiba után outbox_retry_seconds, utána kétszereződik a felső korlátig; az alapértékekkel összesen kb. 8,5 óra.
+        'outbox_max_attempts' => 10,
+        'outbox_retry_seconds' => 60,
+        'outbox_max_retry_seconds' => 6 * 3600,
         // interface_channels.secret_key => belépési adatok; kizárólag a local.php-ban tölthető ki.
         'secrets' => [],
     ],

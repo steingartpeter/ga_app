@@ -60,18 +60,15 @@ return static function (Suite $suite): void {
                 'expected_quantity' => $quantity, 'value_amount' => '620.50', 'value_currency' => 'EUR',
             ]);
         }
+        $w->sql(
+            "UPDATE inbound_packages SET status = 'ARRIVED', arrived_by = ?, arrived_at = UTC_TIMESTAMP(3) WHERE id = ?",
+            [$d['user'], $d['package']],
+        );
+        $w->sql("UPDATE inbound_notices SET status = 'RECEIVING'");
         $w->location('R1', 'RECEIVING');
-        $d['operation'] = $w->receive($d['t1'], $d['item'], 'R1', 6)->operationId;
-        $d['receipt'] = $insert($w, 'inbound_receipts', [
-            'package_id' => $d['package'], 'owner_id' => $d['t1'], 'item_id' => $d['item'],
-            'stock_operation_id' => $d['operation'], 'quantity' => 6,
-        ]);
-        foreach (['line1' => 4, 'line2' => 2] as $line => $quantity) {
-            $insert($w, 'inbound_receipt_lines', [
-                'receipt_id' => $d['receipt'], 'line_id' => $d[$line], 'package_id' => $d['package'],
-                'owner_id' => $d['t1'], 'item_id' => $d['item'], 'quantity' => $quantity,
-            ]);
-        }
+        $received = $w->do('warehouse_worker', 'receive', $d['package'], 'DEMO100', 'R1', 6);
+        $d['operation'] = $received->operationId;
+        $d['receipt'] = $received->receiptId;
 
         return $d;
     };
@@ -184,11 +181,16 @@ return static function (Suite $suite): void {
             $d['manual'] = $insert($w, 'inbound_shipments', [
                 'source' => 'MANUAL', 'shipment_number' => '500001', 'created_by' => $d['user'],
             ]);
+            // A második művelet átvétele csak erre a próbára hiányzik; a végén minden visszagördül.
+            $w->environment->admin->beginTransaction();
+            foreach (['inbound_receipt_lines rl JOIN inbound_receipts r ON r.id = rl.receipt_id' => 'rl', 'inbound_receipts r' => 'r'] as $from => $alias) {
+                $w->sql("DELETE {$alias} FROM {$from} WHERE r.stock_operation_id = ?", [$d['operation2']]);
+            }
             $before = $w->count($table);
             $e = Assert::throws(PDOException::class, static fn (): int => $insert($w, $table, $row($d)));
             Assert::same($code, $e->errorInfo[1], $e->getMessage());
             Assert::same($before, $w->count($table));
-            // A közvetlenül beállított tulajdonos készlet nélkül sértené a közös invariánst.
+            $w->environment->admin->rollBack();
             $w->sql('UPDATE locations SET owner_id = NULL WHERE id = ?', [$d['new_part']]);
         });
     }
