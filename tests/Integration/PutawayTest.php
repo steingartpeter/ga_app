@@ -22,28 +22,34 @@ return static function (Suite $suite): void {
         $w->receive($t2, $w->item($t2, 'P-1'), 'R2', 5);
 
         $e = $w->refused(
-            ErrorCode::LocationNotUsable,
+            ErrorCode::LocationWrongType,
             $w->call('warehouse_worker', 'putAway', 'R2', 'P-1', 5, 'A'),
         );
+        Assert::notContains('T1', $e->getMessage() . json_encode($e->details), 'A másik tulajdonos kiderül');
+
+        // Standard helynek sem jelölhető ki.
+        $w->atNewPart($t2, $w->column('SELECT id FROM items WHERE owner_id = ?', [$t2])[0], 'N2', 5);
+        $e = $w->refused(ErrorCode::LocationNotUsable, $w->assignCall('N2', 'P-1', 'A'));
         Assert::same('A tárhely nem használható ehhez az áruhoz.', $e->getMessage());
         Assert::notContains('T1', json_encode($e->details), 'A másik tulajdonos kiderül');
     });
 
-    $suite->integration('AC-05 Első betárolás: készlet, összerendelés, tulajdonos és két naplósor', static function (World $w): void {
+    $suite->integration('AC-05 Új cikk első betárolása: NEW_PART helyre, összerendelés nélkül, két naplósorral', static function (World $w): void {
         $owner = $w->owner('T1');
-        $item = $w->item($owner, 'P-1');
+        $item = $w->item($owner, 'P-1', measured: false);
         $w->location('R', 'RECEIVING');
         $w->location('L1');
+        $w->location('N', 'NEW_PART');
         $w->receive($owner, $item, 'R', 10);
 
-        $result = $w->do('warehouse_worker', 'putAway', 'R', 'P-1', 10, 'L1');
+        $w->refused(ErrorCode::LocationWrongType, $w->call('warehouse_worker', 'putAway', 'R', 'P-1', 10, 'L1'));
+        $result = $w->do('warehouse_worker', 'putAway', 'R', 'P-1', 10, 'N');
 
-        Assert::same(null, $w->stock($item, 'R'), 'Az R hely készlete');
-        Assert::same([10, 0], $w->stock($item, 'L1'), 'Az L1 hely készlete');
-        Assert::same('L1', $w->assignedTo($item));
-        Assert::same([null, $owner], [$w->ownerOf('R'), $w->ownerOf('L1')], 'A helyek tulajdonosa');
+        Assert::same([null, [10, 0]], [$w->stock($item, 'R'), $w->stock($item, 'N')], 'Az R és az N hely készlete');
+        Assert::same([null, 0], [$w->assignedTo($item), $w->count('location_assignments')], 'Összerendelés');
+        Assert::same([null, $owner], [$w->ownerOf('R'), $w->ownerOf('N')], 'A helyek tulajdonosa');
         Assert::same(
-            [['R', 'AVAILABLE', -10], ['L1', 'AVAILABLE', 10]],
+            [['R', 'AVAILABLE', -10], ['N', 'AVAILABLE', 10]],
             $w->movements($result->operationId),
         );
     });
@@ -85,10 +91,10 @@ return static function (Suite $suite): void {
         [$t1, $t2] = [$w->owner('T1'), $w->owner('T2')];
         $items = [$w->item($t1, 'P-1', '599000'), $w->item($t2, 'P-2', '599000')];
         $w->location('R2', 'RECEIVING');
-        $w->location('A');
+        $w->location('N', 'NEW_PART');
         $w->receive($t2, $items[1], 'R2', 3);
-        $w->do('warehouse_worker', 'putAway', 'R2', '599000', 3, 'A');
-        Assert::same([null, [3, 0]], [$w->stock($items[0], 'A'), $w->stock($items[1], 'A')]);
+        $w->do('warehouse_worker', 'putAway', 'R2', '599000', 3, 'N');
+        Assert::same([null, [3, 0]], [$w->stock($items[0], 'N'), $w->stock($items[1], 'N')]);
     });
 
     $suite->integration('Kétértelmű kód elutasítva: egyik cikk vonalkódja a másik cikkszáma', static function (World $w): void {
@@ -105,17 +111,22 @@ return static function (Suite $suite): void {
             $w->example();
             $owner = $w->ownerOf('R');
             $w->receive($owner, $w->item($owner, 'P-2'), 'R', 5);
-            $w->setLocationStatus('B', $status);
+            $w->location('N', 'NEW_PART', $status);
             $e = $w->refused(
                 ErrorCode::LocationStatusNotAllowed,
-                $w->call('warehouse_worker', 'putAway', 'R', 'P-2', 5, 'B'),
+                $w->call('warehouse_worker', 'putAway', 'R', 'P-2', 5, 'N'),
             );
             Assert::contains($label, $e->getMessage());
+            // Összerendelt cikknél ugyanez a standard helyre érvényes; annak tulajdonosa van, így nem lehet inaktív.
+            if ($status !== 'INACTIVE') {
+                $w->setLocationStatus('A', $status);
+                $w->refused(ErrorCode::LocationStatusNotAllowed, $w->call('warehouse_worker', 'putAway', 'R', 'P-1', 5, 'A'));
+            }
         });
     }
 
-    foreach (['RECEIVING', 'PACKING', 'SHIPPING', 'BLOCKED'] as $type) {
-        $suite->integration("Betárolni csak standard helyre lehet, {$type} helyre nem (4.3)", static function (World $w) use ($type): void {
+    foreach (['RECEIVING', 'STORAGE', 'PACKING', 'SHIPPING', 'BLOCKED'] as $type) {
+        $suite->integration("Standard hely nélküli cikk csak NEW_PART helyre tárolható be, {$type} helyre nem (4.3)", static function (World $w) use ($type): void {
             $owner = $w->owner('T1');
             $w->location('R', 'RECEIVING');
             $w->location('X', $type);
@@ -152,13 +163,13 @@ return static function (Suite $suite): void {
         $item = $w->item($owner, 'P-1');
         $w->do('admin', 'changeStatus', $item, ItemStatus::PhasingOut);
         $w->location('R', 'RECEIVING');
-        $w->location('A');
+        $w->location('N', 'NEW_PART');
         $w->receive($owner, $item, 'R', 2, advised: false);
         $w->receive($owner, $item, 'R', 3, advised: true);
         Assert::same([[2, 0], [3, 0]], [$w->stock($item, 'R', 'ON_HOLD'), $w->stock($item, 'R')]);
-        $w->refused(ErrorCode::InsufficientStock, $w->call('warehouse_worker', 'putAway', 'R', 'P-1', 5, 'A'));
-        $w->do('warehouse_worker', 'putAway', 'R', 'P-1', 3, 'A');
-        Assert::same([3, 0], $w->stock($item, 'A'));
+        $w->refused(ErrorCode::InsufficientStock, $w->call('warehouse_worker', 'putAway', 'R', 'P-1', 5, 'N'));
+        $w->do('warehouse_worker', 'putAway', 'R', 'P-1', 3, 'N');
+        Assert::same([3, 0], $w->stock($item, 'N'));
     });
 
     $suite->integration('Átvétel csak RECEIVING helyre és csak aktív tulajdonosnak könyvelhető', static function (World $w): void {

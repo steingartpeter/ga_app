@@ -105,7 +105,7 @@ final class Suite
             ($test['body'])($world);
         } finally {
             $this->environment->hook->after = null;
-            $world->stopWorkers();
+            $world->close();
         }
         $world->assertInvariants();
     }

@@ -8,7 +8,9 @@ use App\Core\Repository;
 
 final class ItemRepository extends Repository
 {
-    private const string SELECT = 'SELECT id, owner_id, item_number, name, barcode, status FROM items';
+    private const string SELECT = 'SELECT id, owner_id, item_number, name, barcode, status,
+            length_mm, width_mm, height_mm, weight_g
+        FROM items';
 
     public function find(int $id): ?Item
     {
@@ -39,6 +41,15 @@ final class ItemRepository extends Repository
         );
     }
 
+    /** Csak cikkszám szerint; a vonalkód itt nem számít. */
+    public function findIdByNumber(int $ownerId, string $itemNumber): ?int
+    {
+        return $this->ids(
+            'SELECT id FROM items WHERE owner_id = :owner_id AND item_number = :item_number',
+            ['owner_id' => $ownerId, 'item_number' => $itemNumber],
+        )[0] ?? null;
+    }
+
     public function add(int $ownerId, string $itemNumber, string $name, ?string $barcode): int
     {
         return $this->insert(
@@ -50,5 +61,14 @@ final class ItemRepository extends Repository
     public function updateStatus(int $id, ItemStatus $status): void
     {
         $this->execute('UPDATE items SET status = :status WHERE id = :id', ['status' => $status->value, 'id' => $id]);
+    }
+
+    public function updateDimensions(int $id, ItemDimensions $dimensions): void
+    {
+        $this->execute(
+            'UPDATE items SET length_mm = :length_mm, width_mm = :width_mm, height_mm = :height_mm, weight_g = :weight_g
+             WHERE id = :id',
+            [...$dimensions->toArray(), 'id' => $id],
+        );
     }
 }

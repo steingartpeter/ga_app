@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Domain\Item\ItemDimensions;
 use App\Domain\Item\ItemStatus;
 use App\Domain\Shared\ErrorCode;
 use App\Domain\Stock\StockStatus;
@@ -19,6 +20,10 @@ final class Operations
     private const string SHOOTER = 'trouble_shooter';
     /** Az átvétel és a betárolás szerepkörei. */
     private const array DOCK_ROLES = [self::WORKER, self::SHOOTER, self::MANAGER, 'admin'];
+
+    /** A cikktörzs műveletei; kérésazonosítót nem kapnak. */
+    public const array ITEM_METHODS = ['create', 'changeStatus', 'recordDimensions'];
+    private const array ITEM_ROLES = ['admin', 'purchasing_manager', 'purchaser'];
 
     /** @return array<string, array{method: string, roles: list<string>, prepare: callable(World): Call}> */
     public static function all(): array
@@ -62,11 +67,27 @@ final class Operations
             'első betárolás' => self::entry('putAway', self::DOCK_ROLES, static function (World $w): Call {
                 $ownerId = $w->owner('T1');
                 $w->location('R', 'RECEIVING');
-                $w->location('A');
+                $w->location('N', 'NEW_PART');
                 $w->receive($ownerId, $w->item($ownerId, 'P-1'), 'R', 10);
+
+                return $w->call(self::WORKER, 'putAway', 'R', 'P-1', 10, 'N');
+            }),
+            'betárolás a standard helyre' => self::entry('putAway', self::DOCK_ROLES, static function (World $w): Call {
+                $w->example();
 
                 return $w->call(self::WORKER, 'putAway', 'R', 'P-1', 10, 'A');
             }),
+            'standard hely kijelölése' => self::entry(
+                'assignStandardLocation',
+                [self::SHOOTER],
+                static function (World $w): Call {
+                    $ownerId = $w->owner('T1');
+                    $w->location('A');
+                    $w->atNewPart($ownerId, $w->item($ownerId, 'P-1'), 'N', 10);
+
+                    return $w->assignCall('N', 'P-1', 'A');
+                },
+            ),
             '„nem fér el” jelzés' => self::entry('reportNoFit', self::DOCK_ROLES, static function (World $w): Call {
                 $w->example();
 
@@ -195,12 +216,20 @@ final class Operations
                 [self::SHOOTER],
                 static fn (World $w): Call => $w->call(self::SHOOTER, 'releaseAssignment', $discontinued($w), 'A', true),
             ),
-            'cikk felvétele' => self::entry('create', ['admin'], static function (World $w): Call {
+            'cikk felvétele' => self::entry('create', self::ITEM_ROLES, static function (World $w): Call {
                 return $w->call('admin', 'create', $w->owner('T1'), 'P-1', 'Próbacikk');
             }),
-            'cikk állapotváltása' => self::entry('changeStatus', ['admin'], static function (World $w): Call {
+            'cikk állapotváltása' => self::entry('changeStatus', self::ITEM_ROLES, static function (World $w): Call {
                 return $w->call('admin', 'changeStatus', $w->item($w->owner('T1'), 'P-1'), ItemStatus::PhasingOut);
             }),
+            'cikk méreteinek rögzítése' => self::entry(
+                'recordDimensions',
+                [self::SHOOTER],
+                static fn (World $w): Call => $w->call(
+                    self::SHOOTER, 'recordDimensions', $w->item($w->owner('T1'), 'P-1', measured: false),
+                    new ItemDimensions(400, 300, 200, 2500),
+                ),
+            ),
         ];
     }
 
@@ -209,10 +238,11 @@ final class Operations
     {
         return match ($method) {
             'create' => ErrorCode::OwnerNotFound,
-            'receive', 'startTransfer', 'reserve', 'releaseReservation', 'releaseAssignment', 'changeStatus'
+            'receive', 'startTransfer', 'reserve', 'releaseReservation', 'releaseAssignment', 'changeStatus',
+            'recordDimensions'
                 => ErrorCode::ItemNotFound,
             'cancelNoFitReport', 'resolveNoFit' => ErrorCode::ReportNotFound,
-            'putAway', 'reportNoFit', 'startBlock', 'startUnblock', 'scrap' => ErrorCode::LocationNotFound,
+            'putAway', 'assignStandardLocation', 'reportNoFit', 'startBlock', 'startUnblock', 'scrap' => ErrorCode::LocationNotFound,
             default => ErrorCode::TaskNotFound,
         };
     }

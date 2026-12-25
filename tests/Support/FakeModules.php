@@ -10,7 +10,7 @@ use App\Domain\Stock\Gateway\OrderGateway;
 use App\Domain\Stock\Gateway\PickingGateway;
 use App\Domain\Stock\Reference;
 
-/** A még hiányzó szedési, rendelési, beérkeztetési és leltármodul beállítható helyettesítője. */
+/** A még hiányzó szedési, rendelési és leltármodul beállítható helyettesítője; az avizókat a valódi modul is nézi. */
 final class FakeModules implements PickingGateway, OrderGateway, InboundGateway, InventoryGateway
 {
     public bool $startedPick = false;
@@ -22,6 +22,10 @@ final class FakeModules implements PickingGateway, OrderGateway, InboundGateway,
 
     /** @var list<list<int>> tulajdonos, cikk, régi hely, új hely */
     public array $redirects = [];
+
+    public function __construct(private readonly InboundGateway $inbound)
+    {
+    }
 
     public function hasStartedPick(int $ownerId, int $itemId, int $locationId): bool
     {
@@ -56,7 +60,12 @@ final class FakeModules implements PickingGateway, OrderGateway, InboundGateway,
 
     public function hasOpenNotice(int $ownerId, int $itemId): bool
     {
-        return $this->openNotice;
+        return $this->openNotice || $this->inbound->hasOpenNotice($ownerId, $itemId);
+    }
+
+    public function openNoticeNumbers(int $ownerId, int $itemId): array
+    {
+        return $this->inbound->openNoticeNumbers($ownerId, $itemId);
     }
 
     public function hasOpenCount(int $ownerId, int $itemId, ?int $locationId): bool

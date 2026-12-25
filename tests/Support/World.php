@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Domain\Inbound\NoticeRepository;
 use App\Domain\Shared\DomainException;
 use App\Domain\Shared\ErrorCode;
 use App\Domain\Stock\OperationResult;
@@ -35,9 +36,11 @@ final class World
 
     private int $users = 0;
 
+    private ?Inbox $inbox = null;
+
     public function __construct(public readonly Environment $environment)
     {
-        $this->modules = new FakeModules();
+        $this->modules = new FakeModules(new NoticeRepository($environment->app));
         $this->services = StockServices::create(
             $environment->app,
             $this->modules,
@@ -54,11 +57,13 @@ final class World
         return $this->insert('INSERT INTO owners (code, name) VALUES (?, ?)', [$code, "{$code} Kitalált Kft."]);
     }
 
-    public function item(int $ownerId, string $number, ?string $barcode = null): int
+    /** @param bool $measured a méretek is kitöltöttek, így a cikknek standard hely jelölhető ki */
+    public function item(int $ownerId, string $number, ?string $barcode = null, bool $measured = true): int
     {
         return $this->insert(
-            'INSERT INTO items (owner_id, item_number, name, barcode) VALUES (?, ?, ?, ?)',
-            [$ownerId, $number, 'Próbacikk', $barcode],
+            'INSERT INTO items (owner_id, item_number, name, barcode, length_mm, width_mm, height_mm, weight_g)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            [$ownerId, $number, 'Próbacikk', $barcode, ...($measured ? [300, 200, 100, 1500] : [null, null, null, null])],
         );
     }
 
@@ -109,7 +114,7 @@ final class World
             $this->userId(),
             array_values(array_filter(
                 Permission::cases(),
-                static fn (Permission $p): bool => $p !== Permission::StockViewAll,
+                static fn (Permission $p): bool => !in_array($p, [Permission::StockViewAll, Permission::ItemManageAll], true),
             )),
             array_values($ownerIds),
         );
@@ -129,7 +134,7 @@ final class World
 
     public function call(string $role, string $method, mixed ...$arguments): Call
     {
-        $isItemService = in_array($method, ['create', 'changeStatus'], true);
+        $isItemService = in_array($method, Operations::ITEM_METHODS, true);
 
         return new Call($this->actor($role), $method, $arguments, $isItemService ? null : Call::newRequestId());
     }
@@ -196,15 +201,29 @@ final class World
         ]);
     }
 
-    /** Átvett és betárolt cikk; a hely szükség szerint létrejön. */
+    /** Átvett áru a megadott NEW_PART helyen; a hely szükség szerint létrejön. */
+    public function atNewPart(int $ownerId, int $itemId, string $location, int $quantity): void
+    {
+        $dock = "DOCK-{$ownerId}";
+        isset($this->locations[$dock]) || $this->location($dock, 'RECEIVING');
+        isset($this->locations[$location]) || $this->location($location, 'NEW_PART');
+        $this->receive($ownerId, $itemId, $dock, $quantity);
+        $number = $this->column('SELECT item_number FROM items WHERE id = ?', [$itemId])[0];
+        $this->do('warehouse_worker', 'putAway', $dock, $number, $quantity, $location);
+    }
+
+    public function assignCall(string $from, string $number, string $target): Call
+    {
+        return $this->call('trouble_shooter', 'assignStandardLocation', $from, $number, $target);
+    }
+
+    /** Átvett cikk a frissen kijelölt standard helyén; a hely szükség szerint létrejön. */
     public function stocked(int $ownerId, string $number, string $location, int $quantity, int $reserved = 0): int
     {
         $itemId = $this->item($ownerId, $number);
-        $dock = "DOCK-{$ownerId}";
-        isset($this->locations[$dock]) || $this->location($dock, 'RECEIVING');
         isset($this->locations[$location]) || $this->location($location);
-        $this->receive($ownerId, $itemId, $dock, $quantity);
-        $this->do('warehouse_worker', 'putAway', $dock, $number, $quantity, $location);
+        $this->atNewPart($ownerId, $itemId, "NEW-{$ownerId}", $quantity);
+        $this->run($this->assignCall("NEW-{$ownerId}", $number, $location));
         if ($reserved > 0) {
             $this->run($this->reserveCall($ownerId, $itemId, $reserved));
         }
@@ -342,7 +361,7 @@ final class World
     // ---------------------------------------------------------------- Párhuzamos folyamatok
 
     /** @param string|null $pauseAfter az első olyan utasítás után megáll, amely ezt a szövegrészt tartalmazza */
-    public function worker(Call $call, ?string $pauseAfter = null, bool $failAfterPause = false): Worker
+    public function worker(Call|ImportCall $call, ?string $pauseAfter = null, bool $failAfterPause = false): Worker
     {
         return $this->workers[] = Worker::start(
             ['call' => $call, 'pauseAfter' => $pauseAfter, 'fail' => $failAfterPause],
@@ -356,14 +375,15 @@ final class World
      * @return array{Outcome, Outcome}
      */
     public function race(
-        Call $first,
-        Call $second,
+        Call|ImportCall $first,
+        Call|ImportCall $second,
         string $pauseAfter = '',
         bool $firstFails = false,
     ): array {
         // Alapesetben a művelet utolsó utasítása után, közvetlenül a véglegesítés előtt áll meg.
         $pauseAfter = $pauseAfter !== '' ? $pauseAfter
-            : ($first->requestId === null ? 'INSERT INTO audit_log' : 'UPDATE processed_requests');
+            : ($first instanceof ImportCall ? 'INSERT INTO inbound_lines'
+            : ($first->requestId === null ? 'INSERT INTO audit_log' : 'UPDATE processed_requests'));
         $winner = $this->worker($first, $pauseAfter, $firstFails);
         $winner->go();
         $winner->waitUntilPaused();
@@ -373,12 +393,25 @@ final class World
         $winner->go();
         $outcomes = [$winner->outcome(), $follower->outcome()];
         foreach ([$first, $second] as $index => $call) {
-            if ($outcomes[$index]->error === null) {
+            if ($call instanceof Call && $outcomes[$index]->error === null) {
                 $this->record($call);
             }
         }
 
         return $outcomes;
+    }
+
+    /** A beérkeztetés ideiglenes mappái és csatornái; a teszt végén törlődnek. */
+    public function inbox(): Inbox
+    {
+        return $this->inbox ??= new Inbox($this);
+    }
+
+    /** A külön folyamatok leállítása és az ideiglenes mappák törlése. */
+    public function close(): void
+    {
+        $this->stopWorkers();
+        $this->inbox?->remove();
     }
 
     public function stopWorkers(): void
@@ -432,6 +465,9 @@ final class World
             SELECT t.id FROM transfer_tasks t
             LEFT JOIN stock s ON s.item_id = t.item_id AND s.location_id = t.source_location_id
             WHERE t.task_type = 'FULL' AND t.status IN ('PENDING', 'IN_PROGRESS') AND NOT (s.quantity <=> t.quantity)
+            SQL);
+        $empty('NEW_PART készlet csak szabad vagy zárolásra lefoglalt AVAILABLE lehet', <<<'SQL'
+            SELECT id FROM stock WHERE location_type = 'NEW_PART' AND (stock_status <> 'AVAILABLE' OR quantity = 0)
             SQL);
         $empty('minden véglegesített kérésnek van eredménye', 'SELECT id FROM processed_requests WHERE response IS NULL');
         $this->assertReservations();

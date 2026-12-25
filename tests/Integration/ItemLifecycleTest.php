@@ -77,11 +77,13 @@ return static function (Suite $suite): void {
         return $w->call('admin', 'changeStatus', $item, ItemStatus::Discontinued);
     };
 
-    foreach (['A' => 'standard', 'R' => 'átvételi'] as $location => $label) {
+    foreach (['A' => 'standard', 'R' => 'átvételi', 'N' => 'NEW_PART'] as $location => $label) {
         $suite->integration("AC-28 Készlet {$label} helyen: a kivezetés elutasítva, a készlet megnevezve", static function (World $w) use ($discontinue, $location): void {
             $owner = $w->owner('T1');
             if ($location === 'A') {
                 $item = $w->stocked($owner, 'P-1', 'A', 1);
+            } elseif ($location === 'N') {
+                $w->atNewPart($owner, $item = $w->item($owner, 'P-1'), 'N', 1);
             } else {
                 $w->location('R', 'RECEIVING');
                 $w->receive($owner, $item = $w->item($owner, 'P-1'), 'R', 1);

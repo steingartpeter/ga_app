@@ -67,21 +67,13 @@ final readonly class StockRules
         }
     }
 
-    /** Átvételi hely: más tulajdonos kint lévő áruja a rendszerben üres helyet is foglalja. */
-    public function assertReceivingTarget(Location $location, int $ownerId): void
+    /**
+     * Összerendelés nélküli hely (RECEIVING, NEW_PART, BLOCKED): egy tulajdonos több cikke is állhat rajta.
+     * A rendszerben üres helyet is foglalja más tulajdonos kint lévő vagy úton lévő áruja.
+     */
+    public function assertSharedTarget(Location $location, LocationType $type, int $ownerId): void
     {
-        $this->assertTarget($location, LocationType::Receiving, $ownerId);
-        foreach ($this->locks->openTasksAt($location->id) as $task) {
-            if ($task->ownerId !== $ownerId) {
-                throw self::notUsable($location);
-            }
-        }
-    }
-
-    /** Zárolt áru helye: a még úton lévő zárolás tulajdonosa is számít. */
-    public function assertBlockedTarget(Location $location, int $ownerId): void
-    {
-        $this->assertTarget($location, LocationType::Blocked, $ownerId);
+        $this->assertTarget($location, $type, $ownerId);
         foreach ($this->locks->openTasksAt($location->id) as $task) {
             if ($task->ownerId !== $ownerId) {
                 throw self::notUsable($location);
@@ -93,20 +85,14 @@ final readonly class StockRules
      * Szabad standard hely: aktív, nincs összerendelése, készlete és rá mutató nyitott feladata.
      *
      * @param int|null $ownTaskId a feladat, amely éppen erre a helyre érkezik
-     * @param int|null $unblockedItemId az ezt a cikket ide feloldó feladatok nem akadályok
      */
-    public function assertFreeStorage(
-        Location $location,
-        int $ownerId,
-        ?int $ownTaskId = null,
-        ?int $unblockedItemId = null,
-    ): void {
+    public function assertFreeStorage(Location $location, int $ownerId, ?int $ownTaskId = null): void
+    {
         $this->assertTarget($location, LocationType::Storage, $ownerId);
 
         $held = array_any(
             $this->locks->openTasksAt($location->id),
-            static fn (TransferTask $task): bool => $task->id !== $ownTaskId
-                && !($task->type === TaskType::Unblock && $task->itemId === $unblockedItemId),
+            static fn (TransferTask $task): bool => $task->id !== $ownTaskId,
         );
         if ($held
             || $location->ownerId !== null

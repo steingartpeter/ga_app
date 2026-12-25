@@ -7,8 +7,9 @@ namespace App\Domain\Stock\Gateway;
 use App\Domain\Stock\Reference;
 
 /**
- * A még el nem készült modulok helyettesítője: nincs szedés, rendelés, avizó és leltár, ezért
- * egyik sem akadály, és nincs mit értesíteni.
+ * A még el nem készült modulok helyettesítője: nincs szedés, rendelés és leltár, ezért
+ * egyik sem akadály, és nincs mit értesíteni. Az avizókat az Inbound\NoticeRepository kérdezi le; a
+ * StockServices::create() InboundGateway paramétereként azt kell átadni.
  *
  * Korlátai, amíg az adott modul el nem készül:
  * - a foglalás oldása nem ellenőrzi, hogy az adott rendelés foglalta-e a mennyiséget;
@@ -17,7 +18,7 @@ use App\Domain\Stock\Reference;
  *
  * Szándékosan nem alapértelmezett paraméter sehol: a bekötésnél kell kimondani a használatát.
  */
-final class AbsentModules implements PickingGateway, OrderGateway, InboundGateway, InventoryGateway
+final class AbsentModules implements PickingGateway, OrderGateway, InventoryGateway
 {
     public function hasStartedPick(int $ownerId, int $itemId, int $locationId): bool
     {
@@ -44,11 +45,6 @@ final class AbsentModules implements PickingGateway, OrderGateway, InboundGatewa
 
     public function released(int $ownerId, Reference $order, array $lines): void
     {
-    }
-
-    public function hasOpenNotice(int $ownerId, int $itemId): bool
-    {
-        return false;
     }
 
     public function hasOpenCount(int $ownerId, int $itemId, ?int $locationId): bool

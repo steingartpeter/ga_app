@@ -126,8 +126,8 @@ return static function (Suite $suite): void {
                 $task['outstanding_location_id'], $task['source_location_id'], $task['target_location_id']],
         );
         Assert::same(null, $w->ownerOf('B'), 'A célhely tulajdonosa az igazolásig üres');
-        $w->receive($owner, $w->item($owner, 'P-2'), 'R', 3);
-        $w->refused(ErrorCode::LocationNotFree, $w->call('warehouse_worker', 'putAway', 'R', 'P-2', 3, 'B'));
+        $w->atNewPart($owner, $w->item($owner, 'P-2'), 'N', 3);
+        $w->refused(ErrorCode::LocationNotFree, $w->assignCall('N', 'P-2', 'B'));
     });
 
     $suite->integration('AC-13 Közben elfoglalt célhellyel a betárolás sem könyvelődik', static function (World $w): void {

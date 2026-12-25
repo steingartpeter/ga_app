@@ -18,4 +18,15 @@ return [
             'password' => 'IDE_A_MIGRACIOS_JELSZO',
         ],
     ],
+    'interface' => [
+        // Csak LOCAL típusú csatornához kell.
+        'local_root' => '',
+        // A kulcs a csatorna secret_key mezője. SFTP-nél jelszó vagy titkos kulcs, FTPS-nél jelszó.
+        'secrets' => [
+            'minta_sftp_jelszoval' => ['password' => 'IDE_A_CSATORNA_JELSZAVA'],
+            'minta_sftp_kulccsal' => ['private_key_file' => '/titkos/mappa/kulcs', 'passphrase' => ''],
+            // A ca_file csak akkor kell, ha a partner tanúsítványát nem ismert szolgáltató adta ki.
+            'minta_ftps' => ['password' => 'IDE_A_CSATORNA_JELSZAVA', 'ca_file' => '/titkos/mappa/partner-ca.pem'],
+        ],
+    ],
 ];

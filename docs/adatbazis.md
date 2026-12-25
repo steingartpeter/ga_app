@@ -53,7 +53,7 @@ Fájlcsatornák és beérkeztetés:
 |---|---|---|
 | `interface_channels` | Fájlcsatornák beállítása | Titok nincs benne, csak a `config/local.php` kulcsának neve |
 | `interface_channel_owners` | A csatorna tulajdonosai és beszállító-azonosítójuk | Az `external_code` adja a kolli tulajdonosát |
-| `interface_remote_files` | Távoli fájl legutóbb látott mérete | A „stabil méret” módszerhez |
+| `interface_remote_files` | Távoli fájl legutóbb látott mérete és ideje | A „stabil méret” módszerhez; kitöltött `sha256` esetén a fájl már átvett, csak az eltávolítása van hátra |
 | `inbound_files`, `inbound_file_errors` | Letöltött fájlok és hibáik | SHA-256 szerint egyedi; a hibák csak bővíthetők |
 | `inbound_shipments` | Kamionok | Nincs tulajdonosa, mert közös lehet |
 | `inbound_notices` | Avizó: egy kamion egy tulajdonosra eső része | Ezen van az állapot |
@@ -177,7 +177,7 @@ Ezekre teszt kell, mert hibás kód esetén az adatbázis nem jelez:
 2. `STORAGE` helyen csak az oda rendelt cikk készlete állhat.
 3. A `reserved_quantity` egyenlő a rendelési foglalások és a nyitott zárolási, feloldási feladatok összegével; foglalni csak standard helyen lehet.
 4. A lefoglalt célhelyre (`target_location_id`, `previous_target_location_id`) más nem tárolható be, és más feladat sem használhatja. Ugyanez igaz a zárolás `BLOCKED` helyére két tulajdonos esetén.
-5. A feladat és a jelzés helyei a tulajdonoshoz tartoznak vagy szabadok; a jelzés átvételi helye `RECEIVING`, a zárolás forrása `STORAGE` vagy `RECEIVING`.
+5. A feladat és a jelzés helyei a tulajdonoshoz tartoznak vagy szabadok; a jelzés átvételi helye `RECEIVING`, a zárolás forrása `STORAGE`, `RECEIVING` vagy `NEW_PART`.
 6. A kint lévő áru helyére (`outstanding_location_id`) a feladat lezárásáig csak ugyanaz a tulajdonos vehet át, és a típusa nem változhat.
 7. A `locations.owner_id` értéke `NULL` lesz, amikor a hely kiürül és nincs összerendelése.
 8. A teljes áthelyezés mennyisége a teljes készlet, és a forráshely mennyisége közben nem változik.
@@ -225,12 +225,30 @@ Belépési pont: `App\Domain\Stock\StockServices::create()`; a műveletek a `Sto
 
 **Két egyidejű kérés azonos `request_id`-val.** A második az egyedi kulcson megvárja az elsőt. Ha az első véglegesít, a második az ő eredményét adja vissza, könyvelés nélkül. Ha az első visszagördül, a második hajtódik végre. Eltérő felhasználó, művelet vagy tartalom esetén `REQUEST_ID_REUSED` a válasz. Hibával végződő kérés nem foglal azonosítót.
 
-**Még hiányzó modulok.** A szedés, a rendelés, az avizó és a leltár állapotát a `Stock\Gateway` interfészei kérdezik le. Az `AbsentModules` megvalósítás szerint ilyen nincs, ezért nem akadályoz semmit. A modul elkészültéig emiatt:
+**Még hiányzó modulok.** A szedés, a rendelés, az avizó és a leltár állapotát a `Stock\Gateway` interfészei kérdezik le. Az avizókét az `Inbound\NoticeRepository` valósítja meg, ezt kell átadni a `StockServices::create()` hívásakor. A többit az `AbsentModules` helyettesíti: szerinte ilyen nincs, ezért nem akadályoz semmit. A modulok elkészültéig emiatt:
 
 - a foglalás oldása nem ellenőrzi, hogy az adott rendelés foglalta-e a mennyiséget, csak azt, hogy a nyitott zárolások foglalásához nem nyúl;
-- a kivezetés és a felbontás csak a készletet, a jelzéseket, a feladatokat és a standard hely `COUNTING` állapotát vizsgálja;
+- a kivezetés és a felbontás csak a készletet, a jelzéseket, a feladatokat, a nyitott avizókat és a standard hely `COUNTING` állapotát vizsgálja;
 - az áthelyezés indítása és a lehetetlen betárolás igazolása nem talál megkezdett szedést.
 
-**Még át nem vezetett szabályok.** A séma már ismeri, a kód még nem: a `NEW_PART` helyek használata, a cikkméretek, az `item.manage_all` jog és a kollinkénti átvétel. Addig az első betárolás a régi szabály szerint működik, a `purchasing_manager` nem tud cikket kezelni.
+**Még át nem vezetett szabályok.** A séma már ismeri, a kód még nem: a kollinkénti átvétel, a szállítmány lezárása, javítása és visszavonása, valamint a visszajelzés és a kimenő sor (`outbox_messages`) küldése. Addig a készletre vétel (`receive`) nem kötődik kollihoz.
 
 **Foglalás jogosultsága.** A `stock.reserve` szándékosan nincs a `permissions` táblában, így szerepkörhöz nem rendelhető: készletet csak az automatikus rendelésfeldolgozás foglalhat.
+
+## A bejövő fájlok feldolgozása
+
+Belépési pont: `php bin/import.php` cronból, illetve `App\Domain\Inbound\InboundServices::create()`. Egyszerre egy példány fut, ezt `GET_LOCK` zár biztosítja; a zár a folyamat megszakadásakor magától felszabadul. Kilépési kód: 0 lefutott (tartalmilag hibás fájl is lehetett), 1 technikai hiba egy csatornánál vagy fájlnál, 2 nem indult el, 3 már fut egy példány.
+
+**Egy futás lépései.** Helyreállítás → a várakozó (`RECEIVED`) fájlok feldolgozása → csatornánként letöltés, majd a letöltött fájlok feldolgozása. Egy fájl futásonként egyszer kerül sorra, a korábban megszakadtak a végén. Egy csatorna vagy fájl hibája a többit nem állítja meg; a technikai hiba a `storage/logs` naplóba kerül, a tartalmi hiba az `inbound_file_errors` táblába.
+
+**Az adatbázis az irányadó, a mappa követi.** Az avizó és a fájl `PROCESSED` állapota egy tranzakcióban véglegesül, a fájl csak utána kerül az `archive` mappába. Megszakadás után a következő futás a `PROCESSING` fájlt újra sorba állítja, a már lezárt fájlnál csak az áthelyezést pótolja. Öt megszakadt próbálkozás után a fájl `FAILED`, `PROCESSING_INTERRUPTED` hibával; az admin újraindíthatja, és ekkor új keretet kap. Az el nem érhető tároló is megszakadásnak számít, a zárolási ütközés nem. Hálózati és fájlművelet tranzakció közben nem fut.
+
+**Zárolás.** Az elfogadás a fájl összes cikkét zárolja növekvő `id` sorrendben, utána olvassa a tulajdonosok és a cikkek állapotát. A kivezetés ugyanezt a cikksort zárolja, ezért kivezetett cikkre egyik sorrendben sem marad nyitott avizó. Két párhuzamos fájl azonos számláját vagy szállítmányát végső soron az egyedi kulcs szűri ki; az ütközés `INVOICE_DUPLICATE` vagy `SHIPMENT_DUPLICATE` hibaként jelenik meg. Tartós zárolási ütközésnél a fájl hiba nélkül vár a következő futásra.
+
+**Távoli fájl.** Csak a nyilvántartásba vétel után törlődik vagy kerül archív mappába, és csak akkor, ha a mérete és ideje közben nem változott. Ha a kiszolgáló ezeket nem közli, a fájl nem töltődik le, és technikai hiba készül. Ha az eltávolítás nem sikerül, a következő futások csak azt ismétlik; a fájl felülírása viszont új beküldésnek számít. Ismert korlát: ha a partner az eltávolításra váró fájlt ugyanazon a néven, azonos mérettel és másodpercre azonos idővel cseréli le, a csere nem ismerhető fel, és feldolgozás nélkül törlődik. A tárolt név generált; a partner fájlneve csak adatként szerepel.
+
+**Korlátok.** Csatornánként és futásonként legfeljebb 200 fájl és 300 másodperc (`max_files_per_channel`, `max_seconds_per_channel`), a távoli listából legfeljebb 1 MB. A korlát elérése `WARNING` sor a naplóban, a maradék a következő futásban jön.
+
+**Fájljogok.** A letöltött fájl és a napló `0600` joggal készül. Mappát az alkalmazás nem hoz létre: telepítéskor a `storage` mappát a futtató felhasználó tulajdonába kell adni, a csoport és mások jogai nélkül (`chmod -R go= storage`).
+
+**Beállítás.** Mappák, korlátok és titkok: `config/config.php` `storage_root` és `interface` szakasza. A titok a `config/local.php` `interface.secrets` szakaszába kerül, a csatorna `secret_key` mezője csak a kulcs nevét tartalmazza. Az SFTP-csatorna `host_key_fingerprint` értéke az `ssh-keygen -l -E sha256` kimenete, `SHA256:` kezdettel.

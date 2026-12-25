@@ -39,9 +39,9 @@ final class LocationAssignmentRepository extends Repository
         ) !== null;
     }
 
-    public function add(int $ownerId, int $itemId, int $locationId, int $userId): void
+    public function add(int $ownerId, int $itemId, int $locationId, int $userId): int
     {
-        $this->execute(
+        return $this->insert(
             'INSERT INTO location_assignments (owner_id, item_id, location_id, created_by)
              VALUES (:owner_id, :item_id, :location_id, :created_by)',
             ['owner_id' => $ownerId, 'item_id' => $itemId, 'location_id' => $locationId, 'created_by' => $userId],

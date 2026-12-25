@@ -13,6 +13,8 @@ final readonly class Item
         public string $name,
         public ?string $barcode,
         public ItemStatus $status,
+        /** A standard hely kijelöléséig hiányozhat. */
+        public ?ItemDimensions $dimensions = null,
     ) {
     }
 
@@ -26,6 +28,12 @@ final readonly class Item
             $row['name'],
             $row['barcode'],
             ItemStatus::from($row['status']),
+            $row['length_mm'] === null ? null : new ItemDimensions(
+                (int) $row['length_mm'],
+                (int) $row['width_mm'],
+                (int) $row['height_mm'],
+                (int) $row['weight_g'],
+            ),
         );
     }
 }

@@ -47,11 +47,13 @@ Eszköz és szereplő: ütemezett CLI-folyamat, zárral védve a párhuzamos fut
 | 2 | Teljesség ellenőrzése | Csatornánként egy módszer. **Átnevezés:** csak a megadott mintára illeszkedő név kész, például `*.csv`, de nem `*.tmp`. **Stabil méret:** két egymást követő futásnál azonos méret és módosítási idő **[J]**. |
 | 3 | Letöltés | Helyi, generált névvel az `inbound` mappába. Az eredeti név csak adatként tárolódik, útvonalban nem szerepel **[K]**. |
 | 4 | SHA-256 és nyilvántartásba vétel | Lásd a duplikáció táblázatát. |
-| 5 | Távoli fájl eltávolítása | Csak a helyi nyilvántartásba vétel után: törlés vagy áthelyezés a távoli archívumba, csatornánként beállítva **[J]**. Sikertelen törlésnél a fájl újra letöltődik, és az azonos lenyomat kiszűri. |
+| 5 | Távoli fájl eltávolítása | Csak a helyi nyilvántartásba vétel után: törlés vagy áthelyezés a távoli archívumba, csatornánként beállítva **[J]**. Sikertelen eltávolításnál a következő futás csak az eltávolítást ismétli, amíg a fájl mérete és módosítási ideje változatlan; a felülírt fájl új beküldésnek számít. Méret vagy módosítási idő nélkül a fájl nem fogadható **[J]**. |
 | 6 | Feldolgozás | `inbound` → `processing`, értelmezés, majd validálás és avizó írása egyetlen tranzakcióban. |
 | 7 | Lezárás | Siker: `archive`. Hiba: teljes visszagörgetés, majd külön tranzakcióban a hibák rögzítése, a fájl az `error` mappába kerül. |
 
-**Megszakadás [J].** Az avizó és a fájl `PROCESSED` állapota együtt véglegesül, ezért az adatbázis az irányadó, a mappa csak követi. Újrainduláskor a `PROCESSING` állapotban maradt fájl elölről feldolgozható; a már `PROCESSED` fájlnál csak az áthelyezés pótlandó.
+**Megszakadás [J].** Az avizó és a fájl `PROCESSED` állapota együtt véglegesül, ezért az adatbázis az irányadó, a mappa csak követi. Újrainduláskor a `PROCESSING` állapotban maradt fájl elölről feldolgozható; a már `PROCESSED` fájlnál csak az áthelyezés pótlandó. Öt megszakadt próbálkozás után a fájl `FAILED`, `PROCESSING_INTERRUPTED` hibával; újraindítva új keretet kap. A zárolási ütközés nem számít próbálkozásnak.
+
+**Korlátok [J].** Csatornánként és futásonként legfeljebb 200 fájl és 300 másodperc, a távoli listából legfeljebb 1 MB. A maradék a következő futásban jön, a korlát elérése naplózott.
 
 **Duplikációvédelem.** A két szint **[K]**, a részletek **[J]**.
 
@@ -104,7 +106,7 @@ Ellenőrzések **[J]**, ahol más jelölés nincs:
 
 Tétel nélküli kollifejléc és fejléc nélküli kollitétel szerkezeti hiba.
 
-**Hibakezelés [J].** A validálás nem áll meg az első hibánál. Minden hiba tartalmazza a sor számát, a mezőt, a kapott értéket, a hibakódot és a magyar üzenetet. Szerkezeti hibánál (kódolás, hiányzó oszlop, üres fájl, méretkorlát) csak fájlszintű hiba készül. A fájlméret és a sorok száma korlátozott, alapértelmezés 5 MB és 2000 sor, mert az elfogadás minden érintett cikket zárol.
+**Hibakezelés [J].** A validálás nem áll meg az első hibánál. Minden hiba tartalmazza a sor számát, a mezőt, a kapott értéket, a hibakódot és a magyar üzenetet. Szerkezeti hibánál (kódolás, hiányzó oszlop, üres fájl, méretkorlát) csak fájlszintű hiba készül. Az összeg és pénznem alakú kapott érték nem kerül a hibalistába, mert a tételérték külön joggal olvasható. Az üzenet más beszállító adatát és sorszámát nem idézi. A fájlméret és a sorok száma korlátozott, alapértelmezés 5 MB és 2000 sor, mert az elfogadás minden érintett cikket zárol.
 
 | Üzleti hiba | Kód | Jellemző javítás |
 |---|---|---|
@@ -454,7 +456,7 @@ A 3. szakaszban részletezett esetek itt nem ismétlődnek. **[J]**
 | a | Fájlformátum | A 3.2 szerint, a mintafájl alapján; egy fájlban több szállítmány is lehet (2026-12-25) |
 | p | Kolliban többször szereplő cikk | A dolgozó az összesített darabszámot igazolja, a rendszer sorrendben osztja szét (2026-12-25) |
 | q | Tételérték | Tároljuk, külön jogosultsággal olvasható (2026-12-25) |
-| s | Kolli azonosítása | A kollin külső vonalkód vagy QR-kód és felirat is van, benne a fájlban érkező kolliazonosítóval (2026-12-25). Olvashatatlan kódnál a dolgozó a feliratról beírja **[J]** |
+| s | Kolli azonosítása | A kollin külső vonalkód vagy QR-kód és felirat is van, a fájlban érkező kolliazonosítóval; a kód csak az azonosítót tartalmazza, más adatot nem (2026-12-25). Olvashatatlan kódnál a dolgozó a feliratról beírja **[J]** |
 
 ### Nyitott
 

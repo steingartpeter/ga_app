@@ -11,7 +11,7 @@ final readonly class Actor
 {
     /**
      * @param list<Permission> $permissions
-     * @param list<int> $ownerIds a hozzárendelt tulajdonosok; stock.view_all mellett nem számít
+     * @param list<int> $ownerIds a hozzárendelt tulajdonosok; stock.view_all mellett az olvasást nem szűkíti
      */
     public function __construct(
         public int $userId,
@@ -37,5 +37,12 @@ final readonly class Actor
     {
         return $this->can(Permission::StockViewAll)
             || ($this->can(Permission::StockView) && in_array($ownerId, $this->ownerIds, true));
+    }
+
+    /** Az item.manage csak a hozzárendelt tulajdonosokra szól, akkor is, ha a felhasználó mindenkiét olvashatja. */
+    public function canManageItemsOf(int $ownerId): bool
+    {
+        return $this->can(Permission::ItemManageAll)
+            || ($this->can(Permission::ItemManage) && in_array($ownerId, $this->ownerIds, true));
     }
 }

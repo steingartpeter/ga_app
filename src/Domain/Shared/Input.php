@@ -9,7 +9,8 @@ use Normalizer;
 /** Bemeneti értékek egységes alakja és ellenőrzése. */
 final class Input
 {
-    private const int MAX_QUANTITY = 2_147_483_647;
+    /** Az előjeles INT oszlopok felső határa. */
+    private const int MAX_INTEGER = 2_147_483_647;
 
     /** Vonalkód, cikkszám és más egysoros szöveg. */
     public static function text(string $value, string $label, int $maxLength = 64): string
@@ -39,8 +40,15 @@ final class Input
 
     public static function assertQuantity(int $quantity): void
     {
-        if ($quantity < 1 || $quantity > self::MAX_QUANTITY) {
+        if ($quantity < 1 || $quantity > self::MAX_INTEGER) {
             throw new ValidationException(ErrorCode::InvalidInput, 'A mennyiség csak pozitív egész darabszám lehet.');
+        }
+    }
+
+    public static function assertPositive(int $value, string $label): void
+    {
+        if ($value < 1 || $value > self::MAX_INTEGER) {
+            throw new ValidationException(ErrorCode::InvalidInput, "{$label}: csak pozitív egész szám lehet.");
         }
     }
 

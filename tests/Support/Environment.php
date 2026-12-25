@@ -47,16 +47,23 @@ final readonly class Environment
     /** @param 'app'|'migration' $section */
     public static function connect(string $section): PDO
     {
-        // Beállítás nélkül a config.php a fejlesztői adatbázisra mutatna.
-        if ((string) getenv('GA_APP_LOCAL_CONFIG') === '') {
-            throw new RuntimeException('Hiányzik a GA_APP_LOCAL_CONFIG környezeti változó.');
-        }
-        $config = require __DIR__ . '/../../config/config.php';
+        $config = self::config();
         self::assertTestDatabase($config['database'][$section]['name']);
         $pdo = Database::connect($config['database'][$section]);
         self::assertTestDatabase((string) $pdo->query('SELECT DATABASE()')->fetchColumn());
 
         return $pdo;
+    }
+
+    /** @return array<string, mixed> */
+    public static function config(): array
+    {
+        // Beállítás nélkül a config.php a fejlesztői adatbázisra mutatna.
+        if ((string) getenv('GA_APP_LOCAL_CONFIG') === '') {
+            throw new RuntimeException('Hiányzik a GA_APP_LOCAL_CONFIG környezeti változó.');
+        }
+
+        return require __DIR__ . '/../../config/config.php';
     }
 
     public static function assertTestDatabase(string $name): void

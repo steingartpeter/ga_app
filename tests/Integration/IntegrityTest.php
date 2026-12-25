@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Domain\Item\ItemDimensions;
 use App\Domain\Item\ItemStatus;
 use App\Domain\Shared\DomainException;
 use App\Domain\Stock\StockStatus;
@@ -24,7 +25,7 @@ return static function (Suite $suite): void {
                     $items[$w->item($owner, $number)] = $owner;
                 }
             }
-            foreach (['RECEIVING' => 3, 'STORAGE' => 6, 'BLOCKED' => 2] as $type => $count) {
+            foreach (['RECEIVING' => 3, 'NEW_PART' => 3, 'STORAGE' => 6, 'BLOCKED' => 2] as $type => $count) {
                 for ($i = 1; $i <= $count; $i++) {
                     $w->location($codes[$type][] = "{$type}-{$i}", $type);
                 }
@@ -32,6 +33,7 @@ return static function (Suite $suite): void {
             $barcode = static fn (int $id): string => array_search($id, $w->locations, true);
             $item = static fn (): int => $pick(array_keys($items));
             $storage = static fn (): string => $pick($codes['STORAGE']);
+            $newPart = static fn (): string => $pick($codes['NEW_PART']);
             $blockedStatus = static fn (): StockStatus => $pick([StockStatus::Damaged, StockStatus::OnHold]);
             // Létező készletsor, hogy a lépések nagy része elvben végrehajtható legyen: hely, cikk, állapot, standard hely.
             $stock = static function (string $type) use ($w, $pick, $codes): array {
@@ -68,12 +70,20 @@ return static function (Suite $suite): void {
                     $items[$i = $item()], $i, $pick($codes['RECEIVING']), 3 * $n(),
                     $pick([StockStatus::Available, StockStatus::Available, StockStatus::Damaged]), (bool) $random->getInt(0, 1),
                 ),
-                'putAway' => static function () use ($w, $stock, $storage, $n): void {
-                    [$from, $number, , $home] = $stock('RECEIVING');
-                    $w->do('warehouse_worker', 'putAway', $from, $number, $n(), $home ?? $storage());
+                'putAway' => static function () use ($w, $stock, $pick, $newPart, $n): void {
+                    [$from, $number, , $home] = $stock($pick(['RECEIVING', 'NEW_PART']));
+                    $w->do('warehouse_worker', 'putAway', $from, $number, $n(), $home ?? $newPart());
                 },
                 'putAwayAnywhere' => static fn () => $w->do(
-                    'warehouse_worker', 'putAway', $pick($codes['RECEIVING']), $pick(['P-1', 'P-2']), $n(), $storage(),
+                    'warehouse_worker', 'putAway', $pick($codes['RECEIVING']), $pick(['P-1', 'P-2']), $n(),
+                    $pick([$storage(), $newPart()]),
+                ),
+                'assignStandardLocation' => static function () use ($w, $stock, $storage): void {
+                    [$from, $number] = $stock('NEW_PART');
+                    $w->do('trouble_shooter', 'assignStandardLocation', $from, $number, $storage());
+                },
+                'recordDimensions' => static fn () => $w->do(
+                    'trouble_shooter', 'recordDimensions', $item(), new ItemDimensions($n(), $n(), $n(), $n()),
                 ),
                 'reportNoFit' => static function () use ($w, $stock, $n): void {
                     [$from, $number] = $stock('RECEIVING');
@@ -110,16 +120,16 @@ return static function (Suite $suite): void {
                     );
                 },
                 'startBlock' => static function () use ($w, $stock, $pick, $codes, $blockedStatus, $n): void {
-                    [$from, $number, $status] = $stock($pick(['STORAGE', 'RECEIVING']));
+                    [$from, $number, $status] = $stock($pick(['STORAGE', 'RECEIVING', 'NEW_PART']));
                     $w->do('trouble_shooter', 'startBlock', $from, $number, $status, $n(), $pick($codes['BLOCKED']), $blockedStatus());
                 },
                 'confirmBlock' => static function () use ($w, $task, $barcode): void {
                     $t = $task('BLOCK');
                     $w->do('warehouse_worker', 'confirmBlock', $t['id'], $barcode($t['target_location_id']));
                 },
-                'startUnblock' => static function () use ($w, $stock, $storage, $n): void {
+                'startUnblock' => static function () use ($w, $stock, $newPart, $n): void {
                     [$from, $number, $status, $home] = $stock('BLOCKED');
-                    $w->do('trouble_shooter', 'startUnblock', $from, $number, $status, $n(), $home === null ? $storage() : null);
+                    $w->do('trouble_shooter', 'startUnblock', $from, $number, $status, $n(), $home === null ? $newPart() : null);
                 },
                 'confirmUnblock' => static function () use ($w, $task, $barcode): void {
                     $t = $task('UNBLOCK');

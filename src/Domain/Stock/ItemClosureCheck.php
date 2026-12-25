@@ -58,7 +58,9 @@ final readonly class ItemClosureCheck
             $obstacles['ORDER'] = 'nyitott rendelés';
         }
         if ($this->inbound->hasOpenNotice($ownerId, $itemId)) {
-            $obstacles['INBOUND_NOTICE'] = 'nyitott avizó';
+            $numbers = $this->inbound->openNoticeNumbers($ownerId, $itemId);
+            $obstacles['INBOUND_NOTICE'] = 'nyitott avizó'
+                . ($numbers === [] ? '' : ' (szállítmány: ' . implode(', ', $numbers) . ')');
         }
         if ($this->inventory->hasOpenCount($ownerId, $itemId, $locationId)
             || ($locationId !== null

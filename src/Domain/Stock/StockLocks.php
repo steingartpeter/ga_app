@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domain\Stock;
 
+use App\Domain\Item\Item;
 use App\Domain\Item\ItemRepository;
 use App\Domain\Location\Location;
 use App\Domain\Location\LocationAssignmentRepository;
@@ -95,13 +96,11 @@ final readonly class StockLocks
         foreach ($itemIds as $itemId) {
             $this->assignments->lockForItem($ownerId, $itemId);
         }
-        $items = [];
-        foreach ($itemIds as $itemId) {
-            $item = $this->items->lock($itemId);
-            if ($item === null || $item->ownerId !== $ownerId) {
-                throw new NotFoundException(ErrorCode::ItemNotFound, 'A cikk nem található.');
+        $items = $this->itemRows($itemIds);
+        foreach ($items as $item) {
+            if ($item->ownerId !== $ownerId) {
+                throw self::itemNotFound();
             }
-            $items[$itemId] = $item;
         }
 
         // Amíg a cikkek zárjára vártunk, új feladat, jelzés vagy összerendelés jöhetett létre.
@@ -116,6 +115,23 @@ final readonly class StockLocks
         }
 
         return $contexts;
+    }
+
+    /**
+     * Csak a cikksorok, akár több tulajdonosé. Olyan művelethez elég, amely a cikk állapotára épít, de a
+     * készletét, feladatait és összerendelését nem érinti; ilyen az avizó befogadása.
+     *
+     * @param list<int> $itemIds
+     * @return array<int, Item> cikkazonosító szerint
+     */
+    public function itemRows(array $itemIds): array
+    {
+        $items = [];
+        foreach (self::ordered($itemIds) as $itemId) {
+            $items[$itemId] = $this->items->lock($itemId) ?? throw self::itemNotFound();
+        }
+
+        return $items;
     }
 
     /**
@@ -160,6 +176,11 @@ final readonly class StockLocks
         }
 
         return $rows;
+    }
+
+    private static function itemNotFound(): NotFoundException
+    {
+        return new NotFoundException(ErrorCode::ItemNotFound, 'A cikk nem található.');
     }
 
     /**

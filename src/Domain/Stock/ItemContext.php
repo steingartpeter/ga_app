@@ -24,17 +24,6 @@ final readonly class ItemContext
         return array_find($this->openTasks, static fn (TransferTask $t): bool => $t->type === TaskType::Full);
     }
 
-    /**
-     * A cikk egyetlen elfogadható standard helye. Összerendelés nélkül a nyitott feloldás célhelye
-     * számít, különben az első betárolás második helyet nyitna.
-     */
-    public function standardLocationId(): ?int
-    {
-        return $this->assignment->locationId
-            ?? array_find($this->openTasks, static fn (TransferTask $t): bool => $t->type === TaskType::Unblock)
-                ?->targetLocationId;
-    }
-
     /** A nyitott zárolások által lefoglalt mennyiség a helyen; ezt rendelés nem oldhatja fel. */
     public function reservedByBlocking(int $locationId): int
     {

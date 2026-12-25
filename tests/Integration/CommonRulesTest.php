@@ -17,7 +17,8 @@ use Tests\Support\World;
 
 /** Szabályok, amelyek minden nyilvános műveletre érvényesek: jogosultság, elkülönítés, atomicitás, ismétlés. */
 return static function (Suite $suite): void {
-    $roles = ['admin', 'warehouse_manager', 'warehouse_worker', 'trouble_shooter', 'owner_user', 'auditor'];
+    $roles = ['admin', 'warehouse_manager', 'warehouse_worker', 'trouble_shooter', 'owner_user', 'auditor',
+        'purchaser', 'purchasing_manager'];
 
     $suite->unit('A közös szabályok tesztjei minden nyilvános service-metódust lefednek', static function (): void {
         $public = [];
@@ -91,7 +92,7 @@ return static function (Suite $suite): void {
             Assert::true($failAt > 3, 'Az utasításfigyelő nem látta a művelet utasításait.');
         });
 
-        if (in_array($method, ['create', 'changeStatus'], true)) {
+        if (in_array($method, Operations::ITEM_METHODS, true)) {
             continue; // A cikktörzs műveletei nem kapnak kérésazonosítót.
         }
 

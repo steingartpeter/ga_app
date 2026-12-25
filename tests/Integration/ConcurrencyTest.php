@@ -20,72 +20,73 @@ return static function (Suite $suite): void {
             Assert::same([], $outcome->databaseErrors, 'A zárolási sorrend miatt nem lehet deadlock vagy időtúllépés');
         }
     };
-    /** Két cikk két külön átvételi helyen és egy szabad hely. */
+    /** Két új cikk két külön NEW_PART helyen és egy szabad standard hely. */
     $twoItems = static function (World $w, bool $sameOwner): array {
         $t1 = $w->owner('T1');
         $t2 = $sameOwner ? $t1 : $w->owner('T2');
-        $w->location('R1', 'RECEIVING');
-        $w->location('R2', 'RECEIVING');
         $w->location('L1');
         $items = [$w->item($t1, 'P-1'), $w->item($t2, 'P-2')];
-        $w->receive($t1, $items[0], 'R1', 10);
-        $w->receive($t2, $items[1], 'R2', 7);
+        $w->atNewPart($t1, $items[0], 'N1', 10);
+        $w->atNewPart($t2, $items[1], 'N2', 7);
 
         return $items;
     };
 
     foreach (['azonos' => true, 'eltérő' => false] as $label => $sameOwner) {
-        $suite->integration("AC-07 Két cikk egyszerre egy szabad helyre, {$label} tulajdonos: egy nyer", static function (World $w) use ($twoItems, $sameOwner, $noDeadlock): void {
+        $suite->integration("AC-07 Két új cikknek egyszerre jelölik ki ugyanazt a helyet, {$label} tulajdonos: egy nyer", static function (World $w) use ($twoItems, $sameOwner, $noDeadlock): void {
             $items = $twoItems($w, $sameOwner);
             [$first, $second] = $outcomes = $w->race(
-                $w->call('warehouse_worker', 'putAway', 'R1', 'P-1', 10, 'L1'),
-                $w->call('warehouse_worker', 'putAway', 'R2', 'P-2', 7, 'L1'),
+                $w->assignCall('N1', 'P-1', 'L1'),
+                $w->assignCall('N2', 'P-2', 'L1'),
             );
             $first->assertSuccess();
             $second->assertRefused($sameOwner ? ErrorCode::LocationNotFree : ErrorCode::LocationNotUsable);
-            Assert::same([[10, 0], [7, 0], null], [$w->stock($items[0], 'L1'), $w->stock($items[1], 'R2'), $w->assignedTo($items[1])]);
+            Assert::same([[10, 0], [7, 0], null], [$w->stock($items[0], 'L1'), $w->stock($items[1], 'N2'), $w->assignedTo($items[1])]);
             $noDeadlock($outcomes);
         });
     }
 
-    $suite->integration('AC-08 Egy cikk első betárolása egyszerre két helyre: egy összerendelés, a másik hely szabad', static function (World $w) use ($noDeadlock): void {
-        $owner = $w->owner('T1');
-        $item = $w->item($owner, 'P-1');
-        foreach (['R1' => 'RECEIVING', 'R2' => 'RECEIVING', 'L1' => 'STORAGE', 'L2' => 'STORAGE'] as $code => $type) {
-            $w->location($code, $type);
-        }
-        // Két átvételi hely: a két művelet így csak a cikk zárján találkozik.
-        $w->receive($owner, $item, 'R1', 5);
-        $w->receive($owner, $item, 'R2', 5);
-        [$first, $second] = $outcomes = $w->race(
-            $w->call('warehouse_worker', 'putAway', 'R1', 'P-1', 5, 'L1'),
-            $w->call('warehouse_worker', 'putAway', 'R2', 'P-1', 5, 'L2'),
-        );
-        $first->assertSuccess();
-        $second->assertRefused(ErrorCode::WrongLocation);
-        Assert::contains('L1', $second->error['message']);
-        Assert::same([1, null, 'L1'], [$w->count('location_assignments'), $w->ownerOf('L2'), $w->assignedTo($item)]);
-        Assert::same([5, 0], $w->stock($item, 'R2'));
-        $noDeadlock($outcomes);
-    });
+    foreach (['két' => 'N2', 'egy' => 'N1'] as $label => $secondSource) {
+        $suite->integration("AC-08 Egy új cikknek egyszerre két helyet jelölnek ki, {$label} NEW_PART helyről: egy összerendelés, a válasz a nyertest nevezi meg", static function (World $w) use ($noDeadlock, $secondSource): void {
+            $owner = $w->owner('T1');
+            $item = $w->item($owner, 'P-1');
+            $w->location('L1');
+            $w->location('L2');
+            $w->atNewPart($owner, $item, 'N1', 5);
+            $w->atNewPart($owner, $item, 'N2', 5);
+            [$first, $second] = $outcomes = $w->race(
+                $w->assignCall('N1', 'P-1', 'L1'),
+                $w->assignCall($secondSource, 'P-1', 'L2'),
+            );
+            $first->assertSuccess();
+            $second->assertRefused(ErrorCode::ItemHasLocation);
+            Assert::contains('A cikk helye: L1', $second->error['message']);
+            Assert::same([1, null, 'L1'], [$w->count('location_assignments'), $w->ownerOf('L2'), $w->assignedTo($item)]);
+            Assert::same([5, 0], $w->stock($item, 'N2'));
+            $noDeadlock($outcomes);
+        });
+    }
 
-    $suite->integration('Két dolgozó, ugyanaz a cikk és hely: mindkettő sikeres, összeadódik (3.5)', static function (World $w) use ($noDeadlock): void {
-        $owner = $w->owner('T1');
-        $item = $w->item($owner, 'P-1');
-        foreach (['R1' => 'RECEIVING', 'R2' => 'RECEIVING', 'L1' => 'STORAGE'] as $code => $type) {
-            $w->location($code, $type);
-        }
-        $w->receive($owner, $item, 'R1', 5);
-        $w->receive($owner, $item, 'R2', 6);
-        $outcomes = $w->race(
-            $w->call('warehouse_worker', 'putAway', 'R1', 'P-1', 5, 'L1'),
-            $w->call('warehouse_worker', 'putAway', 'R2', 'P-1', 6, 'L1'),
-        );
-        $outcomes[0]->assertSuccess();
-        $outcomes[1]->assertSuccess();
-        Assert::same([11, 0], $w->stock($item, 'L1'));
-        $noDeadlock($outcomes);
-    });
+    foreach (['a standard helyre' => true, 'NEW_PART helyre' => false] as $label => $assigned) {
+        $suite->integration("Két dolgozó ugyanazt a cikket {$label} tárolja be: mindkettő sikeres, összeadódik (3.5)", static function (World $w) use ($noDeadlock, $assigned): void {
+            $owner = $w->owner('T1');
+            $item = $assigned ? $w->stocked($owner, 'P-1', 'L1', 1) : $w->item($owner, 'P-1');
+            foreach (['R1' => 'RECEIVING', 'R2' => 'RECEIVING', 'N' => 'NEW_PART'] as $code => $type) {
+                $w->location($code, $type);
+            }
+            $w->receive($owner, $item, 'R1', 5);
+            $w->receive($owner, $item, 'R2', 6);
+            $target = $assigned ? 'L1' : 'N';
+            $outcomes = $w->race(
+                $w->call('warehouse_worker', 'putAway', 'R1', 'P-1', 5, $target),
+                $w->call('warehouse_worker', 'putAway', 'R2', 'P-1', 6, $target),
+            );
+            $outcomes[0]->assertSuccess();
+            $outcomes[1]->assertSuccess();
+            Assert::same([$assigned ? 12 : 11, 0], $w->stock($item, $target));
+            $noDeadlock($outcomes);
+        });
+    }
 
     $suite->integration('Az utolsó darabot két rendelés közül csak egy foglalhatja le', static function (World $w) use ($noDeadlock): void {
         $owner = $w->owner('T1');
@@ -174,15 +175,15 @@ return static function (Suite $suite): void {
         });
     }
 
-    foreach (['a betárolás' => true, 'az áthelyezés' => false] as $label => $putawayFirst) {
-        $suite->integration("AC-20 Betárolás és áthelyezés-indítás ugyanarra a szabad helyre, {$label} az első", static function (World $w) use ($putawayFirst, $noDeadlock): void {
+    foreach (['a kijelölés' => true, 'az áthelyezés' => false] as $label => $assignFirst) {
+        $suite->integration("AC-20 Helykijelölés és áthelyezés-indítás ugyanarra a szabad helyre, {$label} az első", static function (World $w) use ($assignFirst, $noDeadlock): void {
             [$owner, $item] = $w->example();
-            $w->receive($owner, $w->item($owner, 'P-2'), 'R', 5);
+            $w->atNewPart($owner, $w->item($owner, 'P-2'), 'N', 5);
             $calls = [
-                $w->call('warehouse_worker', 'putAway', 'R', 'P-2', 5, 'B'),
+                $w->assignCall('N', 'P-2', 'B'),
                 $w->call('warehouse_manager', 'startTransfer', $item, 'B'),
             ];
-            $calls = $putawayFirst ? $calls : array_reverse($calls);
+            $calls = $assignFirst ? $calls : array_reverse($calls);
             [$first, $second] = $outcomes = $w->race($calls[0], $calls[1]);
             $first->assertSuccess();
             $second->assertRefused(ErrorCode::LocationNotFree);

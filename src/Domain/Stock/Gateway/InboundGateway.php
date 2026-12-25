@@ -9,4 +9,7 @@ interface InboundGateway
 {
     /** Van-e le nem zárt avizó, amely a cikket tartalmazza. */
     public function hasOpenNotice(int $ownerId, int $itemId): bool;
+
+    /** @return list<string> a nyitott avizók szállítmányazonosítói a hibaüzenethez, legfeljebb öt */
+    public function openNoticeNumbers(int $ownerId, int $itemId): array;
 }

@@ -25,6 +25,8 @@ enum ErrorCode: string
     case ItemStatusChangeNotAllowed = 'ITEM_STATUS_CHANGE_NOT_ALLOWED';
     case ItemNotClosable = 'ITEM_NOT_CLOSABLE';
     case ItemHasNoLocation = 'ITEM_HAS_NO_LOCATION';
+    case ItemHasLocation = 'ITEM_HAS_LOCATION';
+    case ItemHasNoDimensions = 'ITEM_HAS_NO_DIMENSIONS';
     case ItemHasNoFitReport = 'ITEM_HAS_NO_FIT_REPORT';
     case ItemInTransfer = 'ITEM_IN_TRANSFER';
 
@@ -52,4 +54,7 @@ enum ErrorCode: string
     case PreviousTargetNotConfirmed = 'PREVIOUS_TARGET_NOT_CONFIRMED';
     case NoPreviousTarget = 'NO_PREVIOUS_TARGET';
     case CancelBelowReserved = 'CANCEL_BELOW_RESERVED';
+
+    case FileNotFound = 'FILE_NOT_FOUND';
+    case FileStatusNotAllowed = 'FILE_STATUS_NOT_ALLOWED';
 }

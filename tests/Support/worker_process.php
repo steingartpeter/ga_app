@@ -8,10 +8,12 @@ declare(strict_types=1);
  */
 
 use App\Core\Migrator;
+use App\Domain\Inbound\NoticeRepository;
 use App\Domain\Shared\DomainException;
 use App\Domain\Stock\StockServices;
 use Tests\Support\Environment;
 use Tests\Support\FakeModules;
+use Tests\Support\ImportCall;
 use Tests\Support\InjectedFault;
 use Tests\Support\Outcome;
 use Tests\Support\StatementHook;
@@ -55,8 +57,10 @@ try {
     if ($migrations !== null) {
         $result = (new Migrator($pdo, $migrations))->migrate(static function (): void {
         });
+    } elseif ($job['call'] instanceof ImportCall) {
+        $result = $job['call']->run($pdo);
     } else {
-        $modules = new FakeModules();
+        $modules = new FakeModules(new NoticeRepository($pdo));
         $result = $job['call']->run(StockServices::create($pdo, $modules, $modules, $modules, $modules));
     }
 } catch (Throwable $e) {

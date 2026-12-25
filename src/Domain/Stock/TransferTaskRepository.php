@@ -68,13 +68,14 @@ final class TransferTaskRepository extends Repository
         int $userId,
         ?NoFitReport $report = null,
         ?int $putawayOperationId = null,
+        bool $unblockToNewPart = false,
     ): int {
         return $this->insert(
             'INSERT INTO transfer_tasks (task_type, owner_id, item_id, source_location_id, target_location_id,
-                 source_stock_status, target_stock_status, quantity, started_by,
+                 source_stock_status, target_stock_status, unblock_to_new_part, quantity, started_by,
                  no_fit_report_id, putaway_operation_id, outstanding_location_id, outstanding_quantity)
              VALUES (:task_type, :owner_id, :item_id, :source_location_id, :target_location_id,
-                 :source_stock_status, :target_stock_status, :quantity, :started_by,
+                 :source_stock_status, :target_stock_status, :unblock_to_new_part, :quantity, :started_by,
                  :no_fit_report_id, :putaway_operation_id, :outstanding_location_id, :outstanding_quantity)',
             [
                 'task_type' => $type->value,
@@ -84,6 +85,7 @@ final class TransferTaskRepository extends Repository
                 'target_location_id' => $targetLocationId,
                 'source_stock_status' => $sourceStatus->value,
                 'target_stock_status' => $targetStatus->value,
+                'unblock_to_new_part' => (int) $unblockToNewPart,
                 'quantity' => $quantity,
                 'started_by' => $userId,
                 'no_fit_report_id' => $report?->id,

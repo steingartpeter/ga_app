@@ -17,7 +17,7 @@ use App\Domain\User\Actor;
 use App\Domain\User\Permission;
 use PDOException;
 
-/** Cikktörzs: létrehozás és életciklus. */
+/** Cikktörzs: létrehozás, életciklus, méretek. */
 final readonly class ItemService
 {
     public function __construct(
@@ -38,7 +38,7 @@ final readonly class ItemService
         string $name,
         ?string $barcode = null,
     ): Item {
-        $actor->requireAny(Permission::ItemManage);
+        $actor->requireAny(Permission::ItemManage, Permission::ItemManageAll);
         $itemNumber = Input::itemNumber($itemNumber);
         $name = Input::text($name, 'Megnevezés', 190);
         $barcode = $barcode === null ? null : Input::text($barcode, 'Vonalkód');
@@ -46,7 +46,7 @@ final readonly class ItemService
         try {
             return $this->transactions->run(
                 function () use ($actor, $ownerId, $itemNumber, $name, $barcode): Item {
-                    $active = $actor->canSeeOwner($ownerId) ? $this->owners->lockIsActive($ownerId) : null;
+                    $active = $actor->canManageItemsOf($ownerId) ? $this->owners->lockIsActive($ownerId) : null;
                     if ($active === null) {
                         throw new NotFoundException(ErrorCode::OwnerNotFound, 'A tulajdonos nem található.');
                     }
@@ -84,12 +84,12 @@ final readonly class ItemService
     /** ACTIVE → PHASING_OUT → DISCONTINUED, illetve vissza ACTIVE állapotba. */
     public function changeStatus(Actor $actor, int $itemId, ItemStatus $status): void
     {
-        $actor->requireAny(Permission::ItemManage);
+        $actor->requireAny(Permission::ItemManage, Permission::ItemManageAll);
 
         $this->transactions->run(function () use ($actor, $itemId, $status): void {
             $seen = $this->items->find($itemId);
-            if ($seen === null || !$actor->canSeeOwner($seen->ownerId)) {
-                throw new NotFoundException(ErrorCode::ItemNotFound, 'A cikk nem található.');
+            if ($seen === null || !$actor->canManageItemsOf($seen->ownerId)) {
+                throw self::notFound();
             }
             if ($status === ItemStatus::Discontinued) {
                 $this->locks->allStock($seen->ownerId, $itemId);
@@ -119,5 +119,35 @@ final readonly class ItemService
                 new: ['status' => $status->value],
             );
         });
+    }
+
+    /** Egy darab mérete és súlya; a standard hely kijelölésének feltétele, később is javítható. */
+    public function recordDimensions(Actor $actor, int $itemId, ItemDimensions $dimensions): void
+    {
+        $actor->requireAny(Permission::AssignmentCreate);
+
+        $this->transactions->run(function () use ($actor, $itemId, $dimensions): void {
+            $seen = $this->items->find($itemId);
+            if ($seen === null || !$actor->canSeeOwner($seen->ownerId)) {
+                throw self::notFound();
+            }
+            $item = $this->locks->itemRows([$itemId])[$itemId];
+
+            $this->items->updateDimensions($itemId, $dimensions);
+            $this->audit->record(
+                $actor,
+                $item->ownerId,
+                'item.record_dimensions',
+                'item',
+                $itemId,
+                old: $item->dimensions?->toArray(),
+                new: $dimensions->toArray(),
+            );
+        });
+    }
+
+    private static function notFound(): NotFoundException
+    {
+        return new NotFoundException(ErrorCode::ItemNotFound, 'A cikk nem található.');
     }
 }

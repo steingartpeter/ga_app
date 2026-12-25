@@ -33,18 +33,18 @@ return static function (Suite $suite): void {
         Assert::same('COMPLETED', $w->task($task)['status']);
     });
 
-    $suite->integration('AC-20 A lefoglalt célhely más betárolásnak, áthelyezésnek és feloldásnak sem célja', static function (World $w) use ($start): void {
+    $suite->integration('AC-20 A lefoglalt célhely más kijelölésnek, áthelyezésnek és feloldásnak sem célja', static function (World $w) use ($start): void {
         $start($w);
         $owner = $w->ownerOf('A');
-        $w->receive($owner, $w->item($owner, 'P-2'), 'R', 5);
+        $w->atNewPart($owner, $w->item($owner, 'P-2'), 'N', 5);
         $w->receive($owner, $w->item($owner, 'P-3'), 'R', 5, StockStatus::Damaged);
         $other = $w->stocked($owner, 'P-4', 'D', 5);
-        $w->refused(ErrorCode::LocationNotFree, $w->call('warehouse_worker', 'putAway', 'R', 'P-2', 5, 'B'));
+        $w->refused(ErrorCode::LocationNotFree, $w->assignCall('N', 'P-2', 'B'));
         $w->refused(ErrorCode::LocationNotFree, $w->call('warehouse_manager', 'startTransfer', $other, 'B'));
         $block = $w->do('trouble_shooter', 'startBlock', 'R', 'P-3', StockStatus::Damaged, 5, 'Z', StockStatus::Damaged);
         $w->do('warehouse_worker', 'confirmBlock', $block->taskId, 'Z');
         $w->refused(
-            ErrorCode::LocationNotFree,
+            ErrorCode::LocationWrongType,
             $w->call('trouble_shooter', 'startUnblock', 'Z', 'P-3', StockStatus::Damaged, 5, 'B'),
         );
     });
@@ -143,8 +143,8 @@ return static function (Suite $suite): void {
         $task = $start($w, true);
         $owner = $w->ownerOf('A');
         $w->do('trouble_shooter', 'changeTransferTarget', $task, 'C');
-        $w->receive($owner, $w->item($owner, 'P-2'), 'R', 5);
-        $toOld = $w->call('warehouse_worker', 'putAway', 'R', 'P-2', 5, 'B');
+        $w->atNewPart($owner, $w->item($owner, 'P-2'), 'N', 5);
+        $toOld = $w->assignCall('N', 'P-2', 'B');
         $w->refused(ErrorCode::LocationNotFree, $toOld);
         $w->refused(ErrorCode::PreviousTargetNotConfirmed, $confirm($w, $task, 'C'));
         $w->refused(ErrorCode::WrongLocation, $w->call('warehouse_worker', 'confirmPreviousTargetEmpty', $task, 'C'));

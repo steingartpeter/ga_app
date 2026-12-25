@@ -87,11 +87,11 @@ return static function (Suite $suite): void {
     $suite->integration('Átvételkor sérült áru csak BLOCKED helyre vihető (3.7)', static function (World $w): void {
         $owner = $w->owner('T1');
         $item = $w->item($owner, 'P-1');
-        foreach (['R' => 'RECEIVING', 'A' => 'STORAGE', 'Z' => 'BLOCKED'] as $code => $type) {
+        foreach (['R' => 'RECEIVING', 'N' => 'NEW_PART', 'Z' => 'BLOCKED'] as $code => $type) {
             $w->location($code, $type);
         }
         $w->receive($owner, $item, 'R', 4, StockStatus::Damaged);
-        $w->refused(ErrorCode::InsufficientStock, $w->call('warehouse_worker', 'putAway', 'R', 'P-1', 4, 'A'));
+        $w->refused(ErrorCode::InsufficientStock, $w->call('warehouse_worker', 'putAway', 'R', 'P-1', 4, 'N'));
         $task = $w->do('trouble_shooter', 'startBlock', 'R', 'P-1', StockStatus::Damaged, 4, 'Z', StockStatus::Damaged);
         $w->do('warehouse_worker', 'confirmBlock', $task->taskId, 'Z');
         Assert::same([[4, 0], null], [$w->stock($item, 'Z', 'DAMAGED'), $w->assignedTo($item)]);
@@ -115,26 +115,56 @@ return static function (Suite $suite): void {
         Assert::same('A', $e->details['expected_location']);
     });
 
-    $suite->integration('Összerendelés nélküli cikk feloldása első betárolás, a célhelyét lefoglalja (3.7)', static function (World $w) use ($unblock): void {
+    /** P-1 cikk 6 sérült darabja Z helyen, összerendelés nélkül. */
+    $unassignedBlocked = static function (World $w): array {
         $owner = $w->owner('T1');
         $item = $w->item($owner, 'P-1');
-        foreach (['R' => 'RECEIVING', 'A' => 'STORAGE', 'B' => 'STORAGE', 'Z' => 'BLOCKED'] as $code => $type) {
+        foreach (['R' => 'RECEIVING', 'A' => 'STORAGE', 'N' => 'NEW_PART', 'Z' => 'BLOCKED'] as $code => $type) {
             $w->location($code, $type);
         }
         $w->receive($owner, $item, 'R', 6, StockStatus::Damaged);
-        $w->receive($owner, $item, 'R', 1);
-        $w->receive($owner, $w->item($owner, 'P-2'), 'R', 1);
         $task = $w->do('trouble_shooter', 'startBlock', 'R', 'P-1', StockStatus::Damaged, 6, 'Z', StockStatus::Damaged);
         $w->do('warehouse_worker', 'confirmBlock', $task->taskId, 'Z');
-        $w->refused(ErrorCode::ItemHasNoLocation, $unblock($w, 6));
 
-        $task = $w->run($unblock($w, 6, 'A'))->taskId;
-        Assert::same([null, null], [$w->assignedTo($item), $w->ownerOf('A')]);
-        $w->refused(ErrorCode::LocationNotFree, $w->call('warehouse_worker', 'putAway', 'R', 'P-2', 1, 'A'));
-        // Második standard hely nem nyílhat a függő feloldás mellett sem.
-        $w->refused(ErrorCode::WrongLocation, $w->call('warehouse_worker', 'putAway', 'R', 'P-1', 1, 'B'));
-        $w->do('warehouse_worker', 'confirmUnblock', $task, 'A');
-        Assert::same(['A', [6, 0], $owner], [$w->assignedTo($item), $w->stock($item, 'A'), $w->ownerOf('A')]);
+        return [$owner, $item];
+    };
+
+    $suite->integration('Összerendelés nélküli cikk feloldása NEW_PART helyre megy, összerendelés nélkül (3.7)', static function (World $w) use ($unblock, $unassignedBlocked): void {
+        [$owner, $item] = $unassignedBlocked($w);
+        $w->refused(ErrorCode::ItemHasNoLocation, $unblock($w, 6));
+        $w->refused(ErrorCode::LocationWrongType, $unblock($w, 6, 'A'));
+
+        $task = $w->run($unblock($w, 6, 'N'))->taskId;
+        Assert::same([1, null], [$w->task($task)['unblock_to_new_part'], $w->ownerOf('N')]);
+        // Az úton lévő feloldás más tulajdonos elől foglalja a helyet.
+        $t2 = $w->owner('T2');
+        $w->location('R2', 'RECEIVING');
+        $w->receive($t2, $w->item($t2, 'P-2'), 'R2', 1);
+        $w->refused(ErrorCode::LocationNotUsable, $w->call('warehouse_worker', 'putAway', 'R2', 'P-2', 1, 'N'));
+
+        $w->do('warehouse_worker', 'confirmUnblock', $task, 'N');
+        Assert::same([null, [6, 0], $owner], [$w->assignedTo($item), $w->stock($item, 'N'), $w->ownerOf('N')]);
+    });
+
+    $suite->integration('Közben kijelölt standard hely mellett a NEW_PART helyre indított feloldás nem igazolható, csak lemondható', static function (World $w) use ($unblock, $unassignedBlocked): void {
+        [$owner, $item] = $unassignedBlocked($w);
+        $task = $w->run($unblock($w, 6, 'N'))->taskId;
+        $w->atNewPart($owner, $item, 'N', 2);
+        $w->run($w->assignCall('N', 'P-1', 'A'));
+        $e = $w->refused(ErrorCode::WrongLocation, $w->call('warehouse_worker', 'confirmUnblock', $task, 'N'));
+        Assert::same('A', $e->details['expected_location']);
+        $w->do('trouble_shooter', 'cancelBlocking', $task);
+        $w->do('warehouse_worker', 'confirmUnblock', $w->run($unblock($w, 6))->taskId, 'A');
+        Assert::same([8, 0], $w->stock($item, 'A'));
+    });
+
+    $suite->integration('NEW_PART helyről is indítható zárolás (3.8)', static function (World $w) use ($block): void {
+        $owner = $w->owner('T1');
+        $item = $w->item($owner, 'P-1');
+        $w->location('Z', 'BLOCKED');
+        $w->atNewPart($owner, $item, 'N', 10);
+        $w->do('warehouse_worker', 'confirmBlock', $w->run($block($w, 4, 'N'))->taskId, 'Z');
+        Assert::same([[6, 0], [4, 0]], [$w->stock($item, 'N'), $w->stock($item, 'Z', 'DAMAGED')]);
     });
 
     $suite->integration('Kivezetett cikk nem oldható fel (3.7)', static function (World $w) use ($block, $unblock): void {
