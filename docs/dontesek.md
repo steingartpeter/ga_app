@@ -4,7 +4,7 @@ Döntés dátuma: 2026-12-23. Az itt szereplő pontok erősebbek a régebbi spec
 
 ## Beérkeztetés, új cikk, beszerzők (2026-12-24)
 
-A `CLAUDE.md`, a `spec-01` és a `spec-02` már tartalmazza. A séma is elkészült; a már kész betárolási kód még a régi szabályt követi, a beérkeztetési modullal együtt kell átvezetni:
+A `CLAUDE.md`, a `spec-01` és a `spec-02` már tartalmazza. A séma és a kód is ezeket követi:
 
 - **Tulajdonos a fájlban (2026-12-25):** egy fájlban több kamion és több tulajdonos is lehet; a tulajdonost a kollifejléc beszállító-azonosítója adja, a csatorna beállítása szerint.
 - **Első elhelyezés:** standard hely nélküli cikk `NEW_PART` helyre kerül, a standard helyet a `trouble_shooter` jelöli ki. Felváltja azt a szabályt, hogy a szabad helyet az első betárolás rendeli a cikkhez.
@@ -29,7 +29,9 @@ A `CLAUDE.md`, a `spec-01` és a `spec-02` már tartalmazza. A séma is elkész�
 
 - **A megrendelési fájl szerkezete** (mintafájl, 2026-12-25): pontosvesszős CSV, egy fejlécsorral. Mezői: `OrderDate` (dátum és időpont), `ShipToParty` (vevő), `PickingNumber` (a leírás szerint a létrehozás dátuma), `OrderNumber`, `OrderLine`, `Partnumber`, `Quantity`.
 
-## Raktári képernyők (következő szakasz)
+## Raktári képernyők
+
+- **Specifikáció (2026-12-27):** `docs/spec-04-raktari-kepernyok.md`, elfogadva. Az éles indulás előtt ezen túl kell még: képernyő a sérült áru zárolt helyre viteléhez, valamint a tárhelyek és tulajdonosok egyszeri betöltése táblázatból.
 
 - **Felhasználóváltás közös böngészőben:** módosító kérést a felület más nevében már nem küld el. Olvasó kérésnél ehhez kiszolgálói ellenőrzés kell (például a várt felhasználó azonosítója fejlécben), mielőtt az első, adatot lekérő raktári képernyő elkészül.
 
