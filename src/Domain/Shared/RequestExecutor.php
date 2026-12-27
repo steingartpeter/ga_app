@@ -22,6 +22,8 @@ use PDOException;
  */
 final readonly class RequestExecutor
 {
+    private const string CANCEL = 'request.cancel';
+
     public function __construct(private TransactionManager $transactions, private RequestRepository $requests)
     {
     }
@@ -49,6 +51,35 @@ final readonly class RequestExecutor
         }
     }
 
+    /**
+     * Függő kérés végleges visszavonása: lefoglalja az azonosítót, ezért a késve megérkező eredeti kérés is
+     * REQUEST_ID_REUSED választ kap, és nem könyvel. A még futó eredeti kérést megvárja. Ismételhető.
+     *
+     * @return bool igaz: az eredeti művelet már rögzült, a visszavonás semmit nem változtatott
+     */
+    public function cancel(Actor $actor, RequestId $requestId): bool
+    {
+        try {
+            $this->transactions->run(function () use ($actor, $requestId): void {
+                $hash = hash('sha256', self::CANCEL);
+                $this->requests->saveResult(
+                    $this->claim($actor, $requestId, self::CANCEL, $hash),
+                    ['cancelled' => true],
+                );
+            });
+
+            return false;
+        } catch (DuplicateRequest) {
+            $original = $this->requests->find($requestId)
+                ?? throw new LogicException('A feldolgozott kérés hiányzik.');
+            if ($original['user_id'] !== $actor->userId) {
+                throw self::reused();
+            }
+
+            return $original['action'] !== self::CANCEL;
+        }
+    }
+
     private function claim(Actor $actor, RequestId $requestId, string $action, string $hash): int
     {
         try {
@@ -69,12 +100,17 @@ final readonly class RequestExecutor
             || $original['action'] !== $action
             || !hash_equals($original['request_hash'], $hash)
         ) {
-            throw new ConflictException(
-                ErrorCode::RequestIdReused,
-                'Ezt a kérésazonosítót már egy másik kérés használta. Indítsa újra a műveletet.',
-            );
+            throw self::reused();
         }
 
         return json_decode($original['response'], true, flags: JSON_THROW_ON_ERROR);
+    }
+
+    private static function reused(): ConflictException
+    {
+        return new ConflictException(
+            ErrorCode::RequestIdReused,
+            'Ezt a kérésazonosítót már egy másik kérés használta. Indítsa újra a műveletet.',
+        );
     }
 }

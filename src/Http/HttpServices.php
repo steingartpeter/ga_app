@@ -10,11 +10,15 @@ use App\Core\Logger;
 use App\Core\Router;
 use App\Core\SessionManager;
 use App\Core\SystemClock;
+use App\Core\TransactionManager;
 use App\Core\View;
+use App\Domain\Shared\RequestExecutor;
+use App\Domain\Shared\RequestRepository;
 use App\Domain\User\PasswordHasher;
 use App\Domain\User\UserServices;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\PageController;
+use App\Http\Controllers\RequestController;
 use App\Http\Controllers\UserController;
 use PDO;
 use SensitiveParameter;
@@ -25,8 +29,13 @@ final readonly class HttpServices
     private const string VIEWS = __DIR__ . '/../../views';
     private const string ASSETS = __DIR__ . '/../../public/assets';
 
-    private function __construct(public Kernel $kernel, public Router $router, public UserServices $users)
-    {
+    private function __construct(
+        public Kernel $kernel,
+        public Router $router,
+        public UserServices $users,
+        /** A raktári vezérlők szolgáltatásai; a Routes::register() előtt létrejön, így nekik átadható. */
+        public WarehouseServices $warehouse,
+    ) {
     }
 
     /** @param array<string, mixed> $config */
@@ -37,6 +46,7 @@ final readonly class HttpServices
         ?PasswordHasher $hasher = null,
     ): self {
         $users = UserServices::create($pdo, $config, $clock, $hasher);
+        $warehouse = new WarehouseServices($pdo, $config);
         $sessions = new SessionManager("{$config['storage_root']}/sessions", $clock);
         $view = self::view();
         $router = new Router();
@@ -46,10 +56,11 @@ final readonly class HttpServices
             new AuthController($users->auth, $sessions, $returnPath, $config['security']['trusted_proxies']),
             new UserController($users->users, $users->overview),
             new PageController($view, $users->overview, $returnPath),
+            new RequestController(new RequestExecutor(new TransactionManager($pdo), new RequestRepository($pdo))),
         );
         $errors = self::errors(new Logger("{$config['storage_root']}/logs", 'web'));
 
-        return new self(new Kernel($router, $sessions, $users->auth, $errors), $router, $users);
+        return new self(new Kernel($router, $sessions, $users->auth, $errors), $router, $users, $warehouse);
     }
 
     /** Az alkalmazás elindulása előtti hibákhoz is használható. */

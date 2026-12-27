@@ -43,3 +43,14 @@ main {
 .bottom-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); margin-top: auto; padding-top: var(--space-6); }
 .dialog { padding: var(--space-4); }
 .dialog-actions > button { flex: 1; }
+
+/* A név a teljes hosszában látszik, szükség esetén saját sorba törve. */
+.page-header .account-name { min-width: 0; margin-left: auto; font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+
+/* Szkennelés */
+.scan-field { margin-bottom: var(--space-4); }
+.scan-field > * + * { margin-top: var(--space-2); }
+.scan-field .message { margin-bottom: 0; }
+.scan-input { font-size: 1.375rem !important; }
+.scan-field > button { width: 100%; }
+[aria-pressed="true"].button-secondary { border-color: var(--color-primary); color: var(--color-primary); }

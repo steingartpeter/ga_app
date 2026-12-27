@@ -180,7 +180,7 @@ A többi `users` hivatkozás (létrehozó, végrehajtó, lezáró) az áttekinth
 
 **HU bevezetése.** A `hu_key` generált oszlop üres HU-nál 0, ezért a készletkulcs most is egyedi. Addig a `ck_stock_no_hu` és a `ck_stock_movements_no_hu` tiltja a kitöltést. A HU-modul migrációi ezt a két feltételt törlik, és `(owner_id, handling_unit_id)` idegen kulcsot adnak hozzá; a készletkulcs és a meglévő adat nem változik.
 
-**Idempotencia.** A `processed_requests` sora a tranzakció első utasítása, a `response` a véglegesítés előtt kerül bele. Párhuzamos ismétlés az egyedi kulcson vár, majd 1062-es hibát kap: ekkor `ROLLBACK` után kell kiolvasni az eredeti választ. Eltérő `request_hash`, `action` vagy `user_id` esetén a kérés hibás, nem ismétlés.
+**Idempotencia.** A `processed_requests` sora a tranzakció első utasítása, a `response` a véglegesítés előtt kerül bele. Párhuzamos ismétlés az egyedi kulcson vár, majd 1062-es hibát kap: ekkor `ROLLBACK` után kell kiolvasni az eredeti választ. Eltérő `request_hash`, `action` vagy `user_id` esetén a kérés hibás, nem ismétlés. A függő kérés visszavonása ugyanezt a kulcsot foglalja le `request.cancel` művelettel, ezért az utána megérkező eredeti kérés már nem könyvelhet.
 
 **Átvétel és elosztás.** Ha egy cikk a kolliban több beszerzési tétellel szerepel, a dolgozó egyszer igazol, és egy készletművelet készül. A darabok tételekre bontását az `inbound_receipt_lines` tárolja, ezért a mozgásnapló a kollira hivatkozik, nem a tételre.
 
@@ -280,9 +280,9 @@ Belépési pont: `App\Domain\Stock\StockServices::create()`; a műveletek a `Sto
 
 **Két egyidejű kérés azonos `request_id`-val.** A második az egyedi kulcson megvárja az elsőt. Ha az első véglegesít, a második az ő eredményét adja vissza, könyvelés nélkül. Ha az első visszagördül, a második hajtódik végre. Eltérő felhasználó, művelet vagy tartalom esetén `REQUEST_ID_REUSED` a válasz. Hibával végződő kérés nem foglal azonosítót.
 
-**Még hiányzó modulok.** A szedés, a rendelés, az avizó és a leltár állapotát a `Stock\Gateway` interfészei kérdezik le. A beérkeztetését az `Inbound\ReceiptGateway` valósítja meg; a `StockServices::create()` hívásakor az `InboundServices::stockGateway()` eredményét kell átadni. A többit az `AbsentModules` helyettesíti: szerinte ilyen nincs, ezért nem akadályoz semmit. A modulok elkészültéig emiatt:
+**Még hiányzó modulok.** A szedés, a rendelés, az avizó és a leltár állapotát a `Stock\Gateway` interfészei kérdezik le. A beérkeztetését az `Inbound\ReceiptGateway` valósítja meg; a `StockServices::create()` hívásakor az `InboundServices::stockGateway()` eredményét kell átadni. A többit az `AbsentModules` helyettesíti: szerinte ilyen nincs, ezért egyik sem akadály; ahol viszont a rendelésnek könyvelnie kellene, ott kivételt dob. A modulok elkészültéig emiatt:
 
-- a foglalás oldása nem ellenőrzi, hogy az adott rendelés foglalta-e a mennyiséget, csak azt, hogy a nyitott zárolások foglalásához nem nyúl;
+- a foglalás és a feloldása kivétellel visszagördül, mert nincs rendelés, amely számon tartaná;
 - a kivezetés és a felbontás csak a készletet, a jelzéseket, a feladatokat, a nyitott avizókat és a standard hely `COUNTING` állapotát vizsgálja;
 - az áthelyezés indítása és a lehetetlen betárolás igazolása nem talál megkezdett szedést.
 

@@ -1,4 +1,5 @@
 import { el, leavingByCode } from './dom.js';
+import { dropScanTail } from './keys.js';
 
 let sequence = 0;
 
@@ -28,7 +29,8 @@ export function guardDialog(dialog) {
         }
     });
     const confirmLeaving = (event) => {
-        if (!leavingByCode()) {
+        // A core/api.js zárolása az ablakot bezárás nélkül veszi ki az oldalból; azután nincs mit félteni.
+        if (!leavingByCode() && dialog.isConnected) {
             event.preventDefault();
         }
     };
@@ -43,11 +45,13 @@ export function guardDialog(dialog) {
  * Ablak a böngésző saját párbeszédablakával; bezáráskor a tartalmával együtt kikerül az oldalból.
  * @param {{title: string, content: (Node|string)[], isDismissible?: boolean}} options isDismissible: Esc billentyűvel
  *     bezárható-e
- * @returns {{close: (value?: string) => void, closed: Promise<string>}} closed: a close() értéke, Esc után üres
+ * @returns {{close: (value?: string) => void, closed: Promise<string>, focusTitle: () => void}} closed: a close() értéke,
+ *     Esc után üres; focusTitle: olyan ablakhoz, amelynek egyik gombja sem ártalmatlan
  */
 export function openDialog({ title, content, isDismissible = true }) {
     const id = `dialog-title-${++sequence}`;
-    const dialog = el('dialog', { class: 'dialog', 'aria-labelledby': id }, el('h2', { id }, title), ...content);
+    const heading = el('h2', { id }, title);
+    const dialog = el('dialog', { class: 'dialog', 'aria-labelledby': id }, heading, ...content);
     const lock = guardDialog(dialog);
     lock(!isDismissible);
     const closed = new Promise((resolve) => {
@@ -57,6 +61,7 @@ export function openDialog({ title, content, isDismissible = true }) {
         });
     });
     document.body.append(dialog);
+    dropScanTail();
     dialog.showModal();
     return {
         close(value = '') {
@@ -64,6 +69,11 @@ export function openDialog({ title, content, isDismissible = true }) {
             dialog.close(value);
         },
         closed,
+        focusTitle() {
+            // Csak itt fókuszálható: a showModal() különben minden ablaknál a címre állna az első gomb helyett.
+            heading.tabIndex = -1;
+            heading.focus();
+        },
     };
 }
 

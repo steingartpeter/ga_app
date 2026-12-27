@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace App\Domain\Inbound;
 
 use App\Core\Repository;
+use App\Core\UtcTime;
 use App\Domain\Shared\Page;
 use PDO;
 
 /**
  * Listák a felülethez. Minden lekérdezés a látható tulajdonosokra szűr: a NULL mindegyiket, az üres lista egyet sem
- * jelent. A leltárra váró téves mennyiség nem számít átvettnek.
+ * jelent. A leltárra váró téves mennyiség nem számít átvettnek. Az időpontok ISO UTC alakúak.
  */
 final class InboundQueryRepository extends Repository
 {
@@ -313,6 +314,6 @@ final class InboundQueryRepository extends Repository
     /** @param array<string, int|string> $parameters @return list<array<string, mixed>> */
     private function all(string $sql, array $parameters): array
     {
-        return $this->execute($sql, $parameters)->fetchAll(PDO::FETCH_ASSOC);
+        return UtcTime::rowsToIso($this->execute($sql, $parameters)->fetchAll(PDO::FETCH_ASSOC));
     }
 }

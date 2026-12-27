@@ -9,11 +9,15 @@ use App\Core\IpAddress;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Router;
+use App\Core\UtcTime;
 use App\Domain\Shared\ErrorCode;
+use App\Domain\Shared\RequestId;
 use App\Domain\Shared\ValidationException;
 use App\Domain\User\AccountWriter;
+use App\Domain\User\Actor;
 use App\Domain\User\BcryptHasher;
 use App\Domain\User\PasswordPolicy;
+use App\Domain\User\Permission;
 use App\Domain\User\Username;
 use App\Domain\User\UserServices;
 use Tests\Support\Assert;
@@ -40,6 +44,54 @@ return static function (Suite $suite): void {
             Assert::same(404, Assert::throws(HttpError::class, static fn (): array => $router->match('GET', $path))->status, $path);
         }
         Assert::same(405, Assert::throws(HttpError::class, static fn (): array => $router->match('POST', '/users/1'))->status);
+    });
+
+    $suite->unit('A kérés mezői: szigorú típus, elhagyható mező, objektumlista a hiba helyével', static function (): void {
+        $request = static fn (string $json): Request => new Request('POST', '/api/x', headers: ['Content-Type' => 'application/json'], body: $json);
+        $good = $request('{"b":false,"n":null,"i":0,"l":[{"a":"x","c":["1"]},{"a":"y","n":5}],"u":[],"request_id":"0123ABCD-0000-4000-8000-0123456789ab"}');
+        Assert::same([false, null, null, 0], [$good->bool('b'), $good->optionalInt('n'), $good->optionalInt('nincs'), $good->optionalInt('i')]);
+        [$first, $second] = $good->objects('l');
+        Assert::same(['x', ['1'], null, 'y', 5], [$first->string('a'), $first->strings('c'), $first->optionalInt('n'), $second->string('a'), $second->optionalInt('n')]);
+        Assert::same([], $good->objects('u'));
+        Assert::same('0123abcd-0000-4000-8000-0123456789ab', $good->requestId()->value);
+
+        $rejected = static function (string $field, callable $read): void {
+            $e = Assert::fails(ErrorCode::InvalidInput, $read);
+            Assert::same(['field' => $field], $e->details, $field);
+        };
+        foreach (['0', '1', '"true"', 'null', '[]', '{}'] as $value) {
+            $rejected('f', static fn (): bool => $request("{\"f\":{$value}}")->bool('f'));
+        }
+        $rejected('nincs', static fn (): bool => $good->bool('nincs'));
+        foreach (['"5"', '5.0', 'true', '""', '[5]'] as $value) {
+            $rejected('f', static fn (): ?int => $request("{\"f\":{$value}}")->optionalInt('f'));
+        }
+        foreach (['null', '"x"', '{"a":1}', '[1]', '["x"]', '[[1]]', '[{"a":1},null]'] as $value) {
+            $rejected('f', static fn (): array => $request("{\"f\":{$value}}")->objects('f'));
+        }
+        $rejected('l.1.c', static fn (): array => $second->strings('c'));
+        $rejected('f.0.g.1.h', static fn (): int => $request('{"f":[{"g":[{"h":1},{"h":"1"}]}]}')->objects('f')[0]->objects('g')[1]->int('h'));
+        foreach (['{}', '{"request_id":5}', '{"request_id":"x"}', '{"request_id":"0123abcd-0000-4000-8000-0123456789ab\\n"}'] as $json) {
+            $rejected('request_id', static fn (): RequestId => $request($json)->requestId());
+        }
+    });
+
+    $suite->unit('Több jogból bármelyik elég, üres lista senkinek nem ad jogot', static function (): void {
+        $actor = new Actor(1, [Permission::StockView]);
+        Assert::same([true, false, false], [
+            $actor->canAny(Permission::StockViewAll, Permission::StockView), $actor->canAny(Permission::StockViewAll), $actor->canAny(),
+        ]);
+        foreach (['home_menu', 'layout'] as $view) {
+            Assert::contains("canAny(...\$item['permissions'])", file_get_contents(__DIR__ . "/../../views/{$view}.php"));
+        }
+    });
+
+    $suite->unit('Az adatbázis időpontjai ISO UTC alakúak, a dátum és a NULL változatlan', static function (): void {
+        Assert::same(
+            [['id' => 1, 'created_at' => '2026-12-27T08:15:00Z', 'locked_until' => null, 'departed_on' => '2026-12-27', 'closed_at' => null]],
+            UtcTime::rowsToIso([['id' => 1, 'created_at' => '2026-12-27 08:15:00.987', 'locked_until' => null, 'departed_on' => '2026-12-27', 'closed_at' => null]]),
+        );
+        Assert::same([], UtcTime::rowsToIso([]));
     });
 
     $suite->unit('A kliens címe: továbbított fejléc csak megbízható proxytól', static function (): void {
@@ -170,11 +222,13 @@ return static function (Suite $suite): void {
             $name = basename(dirname($module)) . '/' . basename($module);
             Assert::true(preg_match(
                 '/innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|setHTML|srcdoc|document\.write|\beval\b|\bFunction\s*\('
-                . '|set(?:Timeout|Interval)\s*\(\s*["\'`]|javascript:|data:text|localStorage|sessionStorage|indexedDB|document\.cookie'
+                . '|set(?:Timeout|Interval)\s*\(\s*["\'`]|javascript:|data:text|sessionStorage|indexedDB|document\.cookie'
                 . '|console\.|\.style\b|cssText|["\'`]style["\'`]|["\'`]on[a-z]+["\'`]\s*[,:]|https?:|XMLHttpRequest|sendBeacon|WebSocket|EventSource/i',
                 $code,
                 $match,
             ) === 0, "{$name}: " . ($match[0] ?? ''));
+            // Helyi tárolóba csak a függő kérés kerülhet (spec-04, 3.3).
+            Assert::true($name === 'core/pending.js' || !str_contains($code, 'localStorage'), "{$name}: helyi tároló");
             preg_match_all("/from '([^']+)'/", $code, $imports);
             foreach ($imports[1] as $import) {
                 Assert::true(is_file(dirname($module) . "/{$import}"), "{$name}: hiányzó import: {$import}");

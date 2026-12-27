@@ -1,8 +1,9 @@
 /*
  * Minden kiszolgálói kérés ezen a modulon megy át: CSRF-fejléc és a token cseréje, időkorlát, egységes hibák, lejárt
- * munkamenet. A token csak ebben a változóban él; tárolóba, címbe és konzolra nem kerülhet.
+ * munkamenet és a közben lecserélődött felhasználó. A token csak ebben a változóban él; tárolóba, címbe és konzolra nem
+ * kerülhet.
  */
-import { leave } from './dom.js';
+import { el, leave } from './dom.js';
 
 const TIMEOUT_MS = 20_000;
 const page = document.body.dataset;
@@ -44,12 +45,15 @@ export async function request(method, path, { body = {}, background = false, sig
         assertSameUser();
         try {
             const data = await send(method, path, payload, background);
+            // Egy másik kérés közben zárolhatta a lapot: adat már nem jelenhet meg, a módosítás viszont megtörtént.
+            assertSameUser(method !== 'GET');
             // Olvasó kérés válaszából token soha nem kerül át: az a süti mostani, talán már más gazdájáé.
             if (method !== 'GET' && typeof data?.csrf_token === 'string') {
                 csrfToken = data.csrf_token;
             }
             return data;
         } catch (error) {
+            assertSameUser(error.outcomeUnknown === true);
             if (background || !(error instanceof ApiError)) {
                 throw error;
             }
@@ -109,6 +113,9 @@ export function onSessionExpired(handler) {
     signIn = handler;
 }
 
+/** Igaz: a lapot egy másik felhasználó belépése miatt lezártuk, tartalma már nincs. */
+export const isPageLocked = () => isLocked;
+
 export const loginPath = paths.login;
 export const passwordPath = paths.password;
 
@@ -117,6 +124,9 @@ async function send(method, path, payload, background = false) {
     if (method !== 'GET') {
         headers['Content-Type'] = 'application/json';
         headers['X-CSRF-Token'] = csrfToken;
+    }
+    if (page.userId !== undefined) {
+        headers['X-Expected-User'] = page.userId;
     }
     if (background) {
         headers['X-Background-Refresh'] = '1';
@@ -127,6 +137,9 @@ async function send(method, path, payload, background = false) {
         answer = JSON.parse(text);
     } catch {
         // Nem az alkalmazás válaszolt, hanem például egy közbenső kiszolgáló.
+    }
+    if (answer?.error?.code === 'USER_CHANGED') {
+        lockPage();
     }
     if (answer?.error) {
         throw new ApiError(answer.error.message, {
@@ -177,7 +190,8 @@ async function tokenOfSameUser() {
         session = await send('GET', '/api/session', undefined, true);
     } catch (error) {
         if (error.code === 'PASSWORD_CHANGE_REQUIRED') {
-            // Ideiglenes jelszóval valaki belépett, de a válasz nem árulja el, ki.
+            // A várt felhasználó ellenőrzése ezt megelőzi, tehát ő lépett be, ideiglenes jelszóval. Token a cseréig nem kérhető
+            // le; a zárolt lap újratöltése a jelszócseréhez visz.
             lockPage();
         }
         if (error.code === 'UNAUTHENTICATED') {
@@ -192,18 +206,37 @@ async function tokenOfSameUser() {
     return session.csrf_token;
 }
 
-/** Más munkamenetével ez a lap semmit nem küldhet és nem olvashat; csak az újratöltés segít. */
+const LOCKED = 'Ezen az eszközön közben újra beléptek, talán más felhasználóval. Ezen a lapon semmi nem menthető; töltse újra az oldalt.';
+
+/**
+ * Más munkamenetével ez a lap semmit nem küldhet és nem olvashat. A teljes tartalma eltűnik, a nyitott ablakokkal
+ * együtt; csak az újratöltés marad.
+ */
 function lockPage() {
-    isLocked = true;
+    if (!isLocked) {
+        isLocked = true;
+        showLock();
+    }
     assertSameUser();
 }
 
-function assertSameUser() {
+function showLock() {
+    const reload = el('button', { type: 'button', class: 'button-main' }, 'Oldal újratöltése');
+    reload.addEventListener('click', () => leave(location.pathname + location.search));
+    // A fókusz nem a gombra kerül, különben egy szkennelés záró Entere elolvasás előtt újratöltené a lapot.
+    const main = el('main', { id: 'content', tabindex: '-1' },
+        el('h1', {}, 'Új belépés történt'),
+        el('div', { class: 'message message-error', role: 'alert' }, el('p', {}, LOCKED)),
+        reload);
+    document.title = 'Raktári nyilvántartó';
+    document.body.replaceChildren(main);
+    main.focus();
+}
+
+/** @param {boolean} outcomeUnknown igaz: az éppen befejeződött módosítás megtörténhetett */
+function assertSameUser(outcomeUnknown = false) {
     if (isLocked) {
-        throw new ApiError(
-            'Ezen az eszközön közben újra beléptek, talán más felhasználóval. Ezen a lapon semmi nem menthető; töltse újra az oldalt.',
-            { code: 'USER_CHANGED' },
-        );
+        throw new ApiError(LOCKED, { code: 'USER_CHANGED', outcomeUnknown });
     }
 }
 

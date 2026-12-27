@@ -10,6 +10,7 @@ use App\Core\Surface;
 use App\Domain\User\Permission;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\PageController;
+use App\Http\Controllers\RequestController;
 use App\Http\Controllers\UserController;
 
 /** Az alkalmazás összes útvonala a hozzáférési szabályával. A leírásuk: docs/api.md. */
@@ -20,6 +21,7 @@ final class Routes
         AuthController $auth,
         UserController $users,
         PageController $pages,
+        RequestController $requests,
     ): void {
         $manage = Access::permission(Permission::UserManage);
         $anyone = Access::authenticated();
@@ -36,7 +38,9 @@ final class Routes
         $router->add('POST', '/api/login', Access::public(), $auth->login(...));
         $router->add('POST', '/api/logout', $evenTemporary, $auth->logout(...));
         $router->add('POST', '/api/password', $evenTemporary, $auth->changePassword(...));
-        $router->add('GET', '/api/session', $anyone, $auth->session(...));
+        $router->add('GET', '/api/session', Access::authenticated(withoutExpectedUser: true), $auth->session(...));
+
+        $router->add('POST', '/api/requests/cancel', $anyone, $requests->cancel(...));
 
         $router->add('GET', '/api/users', $manage, $users->index(...));
         $router->add('POST', '/api/users', $manage, $users->create(...));

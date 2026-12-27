@@ -15,6 +15,8 @@ final readonly class Access
         public array $permissions = [],
         /** Ideiglenes jelszóval is elérhető: csak a jelszócsere és a kilépés. */
         public bool $withTemporaryPassword = false,
+        /** Az X-Expected-User fejléc elhagyható: csak a munkamenet saját leírása, amelyből a lap a tényleges felhasználót tudja meg. */
+        public bool $withoutExpectedUser = false,
     ) {
     }
 
@@ -25,9 +27,13 @@ final readonly class Access
     }
 
     /** Kifejezett kivétel: minden bejelentkezett felhasználónak jár. */
-    public static function authenticated(bool $withTemporaryPassword = false): self
+    public static function authenticated(bool $withTemporaryPassword = false, bool $withoutExpectedUser = false): self
     {
-        return new self(false, withTemporaryPassword: $withTemporaryPassword);
+        return new self(
+            false,
+            withTemporaryPassword: $withTemporaryPassword,
+            withoutExpectedUser: $withoutExpectedUser,
+        );
     }
 
     public static function permission(Permission $permission, Permission ...$others): self

@@ -53,6 +53,7 @@ A jogokat a kiszolgáló minden kérésnél ellenőrzi, a menü elrejtése csak 
 
 Az olvasó billentyűzetként működik, folyamatos hálózattal **[F]**, és a kód végén Entert küld **[F]**; ezt az 1. szakasz végén valódi eszközzel ki kell próbálni. A többi szabály **[J]**.
 
+- **Ismert korlát:** a nyitott jelszókérő ablak jelszómezőjébe szkennelt kód hibás belépési kísérletnek számít. Az eszközpróbán ellenőrizendő.
 - Egyszerre egy szkennelhető mező aktív, ez kapja a fókuszt. Sikeres beolvasás után a következő lépésre kerül, hibánál a mezőben marad, a szöveg kijelölve, így az új szkennelés felülírja.
 - A képernyő-billentyűzet a szkennelt mezőnél nem nyílik ki. A „Kézi beírás” gomb kapcsolja be, olvashatatlan kódnál.
 - Ha a fókusz elveszett, és nincs nyitott ablak vagy más aktív mező, a beérkező karakterek az aktív szkennelt mezőbe kerülnek.
@@ -76,7 +77,10 @@ A `request_id` szabálya **[K]**, a részletek **[J]**.
 1. A felület a művelet indításakor egyszer állít elő azonosítót, és a kérést az elküldés előtt a böngésző helyi tárolójába menti a felhasználó azonosítójával együtt. Jelszó és token nem kerül bele.
 2. Végleges válasz után a mentett kérés törlődik. Végleges a siker és minden olyan hiba, amelynek a kimenetele biztos.
 3. Módosított tartalomhoz mindig új azonosító kell. A többlet megerősítése is módosított tartalom.
-4. **Bizonytalan kimenetel** (nincs válasz vagy 500-as hiba): „Nem érkezett válasz, ezért nem tudni, hogy a művelet végbement-e. Ne kezdje elölről.” Csak az „Ellenőrzés és ismétlés” gomb él, amely ugyanazt a kérést küldi újra.
+4. **Bizonytalan kimenetel** (nincs válasz vagy 500-as hiba): „Nem érkezett válasz, ezért nem tudni, hogy a művelet végbement-e. Ne kezdje elölről.” Az ablak nem zárható be, három gombja van:
+   - „Ellenőrzés és ismétlés”: ugyanazt a kérést küldi újra;
+   - „Nem ismétlem meg”: a kiszolgáló véglegesen érvényteleníti az azonosítót (`POST /api/requests/cancel`), így a késve megérkező eredeti kérés sem könyvelhet. Ha a művelet már rögzítve van, a felület ezt közli;
+   - „Kilépés”: megerősítéssel; a függő kérés megmarad a gazdájának.
 5. Az ismétlés eredménye:
 
 | Válasz | A felület teendője |
@@ -86,8 +90,12 @@ A `request_id` szabálya **[K]**, a részletek **[J]**.
 | 503 `BUSY_TRY_AGAIN` | Semmi nem változott; „Újra” gomb, azonos azonosítóval |
 | `REQUEST_ID_REUSED` | „A művelet nem ismételhető. Ellenőrizze a könyvelések listáját.” A mentett kérés törlődik |
 
-6. Újratöltés vagy bezárás után a felület ugyanannak a felhasználónak felkínálja a függő kérést. Más felhasználó nem láthatja és nem küldheti el. Függő kérés mellett a kilépés megerősítést kér.
+6. Újratöltés vagy bezárás után a felület ugyanannak a felhasználónak felkínálja a függő kérést, az időpontjával és ezzel a figyelmeztetéssel: „Mielőtt megismétli, nézze meg, nem végezte-e el már más.” Más felhasználó nem láthatja és nem küldheti el. Függő kérés mellett a kilépés megerősítést kér.
 7. Ahol a háttér nem fogad `request_id`-t (méretek, fájl és küldés újraindítása), bizonytalan kimenetelnél a felület az adatot tölti újra, és a tényleges állapotot mutatja.
+8. Csak a 6.1 táblázat `request_id`-t fogadó címei menthetők és ismételhetők; a felület a tárolóból olvasott kérést is ehhez a listához méri.
+9. A függő kérés ablakának gombjait szkennelés záró Entere nem nyomhatja meg.
+10. Ha lemondáskor kiderül, hogy a művelet már rögzítve van, a képernyő sikerként kezeli: üríti a mezőket, és friss adatokat tölt be.
+11. Az első raktári képernyőtől az ablak a művelet fajtáját a kérés címéből is kiírja, nem csak a mentett megnevezésből.
 
 ### 3.4 Lejárt munkamenet és felhasználóváltás
 
@@ -272,6 +280,7 @@ A címek **[J]**. Minden írás CSRF-tokent és – ahol a táblázat jelöli �
 | `POST /api/transfers/{id}/change-target`, `/previous-target-empty` | `target`, `location` | `changeTransferTarget`, `confirmPreviousTargetEmpty` |
 | `POST /api/transfers/{id}/cancel` | `source`, `receiving_location` | `cancelTransfer` |
 | `POST /api/items` | nincs `request_id`, az ismétlést az egyedi cikkszám szűri; `owner_id`, `item_number`, `name`, `barcode` | `ItemService::create` |
+| `POST /api/requests/cancel` | csak a visszavonandó `request_id` | `RequestExecutor::cancel` |
 | `PUT /api/items/{id}/dimensions` | nincs `request_id`; négy méret, korábbi értékek | `ItemService::recordDimensions`, H9 |
 | `POST /api/inbound-files/{id}/restart`, `/reject` | nincs `request_id`; –, `reason` | `InboundFileService::restart`, `reject` |
 | `POST /api/outbox-messages/{id}/restart` | nincs `request_id` | `OutboxService::restart` |
@@ -391,12 +400,13 @@ Minden új lekérdezés a munkamenet tulajdonosi szűrőjével fut **[K]**.
 - **AC-150** Adott egy cikk a standard helyén és maradék a `NEW_PART` helyen. Amikor a `trouble_shooter` áthelyezést indít egy szabad helyre, a dolgozó pedig igazolja, akkor a maradék az új helyre betárolható; más szerepkör indítási kérése 403.
 - **AC-151** Adott egy beszerző. Amikor a saját tulajdonosához vesz fel cikket, akkor a cikkszám nagybetűs alakban jön létre; idegen tulajdonosnál 404, foglalt cikkszámnál a mezőnél megjelenő hiba a válasz.
 - **AC-152** Adott a betárolás képernyője. Amikor a helyes célhelyet beolvassák, akkor gombnyomás nélkül egy könyvelés készül.
+- **AC-153** Adott egy végre nem hajtott, függő készletre vétel. Amikor a dolgozó a „Nem ismétlem meg” gombot választja, akkor nincs könyvelés, és az eredeti kérés későbbi beérkezése sem könyvel; más felhasználó kérése nem vonható vissza.
+- **AC-154** Adott a függő kérés ablaka. Amikor vonalkódot olvasnak be, akkor egyik gombja sem nyomódik meg.
 
 ## 9. Eltérések a meglévő dokumentumoktól
 
 - Az `api.md` ISO UTC időpontot ír elő, a beérkeztetési lekérdezések ma nem ilyet adnak (H8).
 - A `spec-02` 3.8 szerint a felület felkínálja a hibás fájlok számlaszámait; ehhez ma nincs adat (H12).
-- A `dontesek.md` „Raktári képernyők” pontja a H2 elkészültével átvezethető.
 
 ## 10. Megvalósítás szakaszai
 

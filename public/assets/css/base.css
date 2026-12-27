@@ -51,7 +51,7 @@ p { margin: 0 0 var(--space-3); }
 a { color: var(--color-link); }
 
 :focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
-main:focus { outline: none; }
+main:focus, .dialog h2:focus { outline: none; }
 
 .visually-hidden {
     position: absolute !important;

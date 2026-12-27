@@ -9,6 +9,7 @@ import { el, leave } from '../core/dom.js';
 import { enablePasswordToggles, FieldErrors, onSubmit } from '../core/form.js';
 import { showError } from '../core/message.js';
 import { LOGOUT_UNKNOWN } from '../core/page.js';
+import { pendingLabels } from '../core/pending.js';
 
 /** Több egyszerre lejárt kérés is egyetlen belépésre vár. */
 let pending = null;
@@ -40,9 +41,15 @@ async function askPassword() {
             el('p', { class: 'field-error', id: 'relogin-password-error', 'data-error-for': 'password' })),
         el('button', { type: 'submit', class: 'button-main' }, 'Belépés és folytatás'),
         quit);
+    const content = [el('p', {}, 'Adja meg újra a jelszavát. A megkezdett művelet onnan folytatódik, ahol abbamaradt.'), form];
+    const labels = pendingLabels();
+    if (labels.length > 0) {
+        content.push(el('p', { class: 'hint' },
+            `Ha megszakítja, függőben marad: ${labels.join('; ')}. A következő belépésekor döntenie kell róla.`));
+    }
     const { close, closed } = openDialog({
         title: 'A munkamenet lejárt',
-        content: [el('p', {}, 'Adja meg újra a jelszavát. A megkezdett művelet onnan folytatódik, ahol abbamaradt.'), form],
+        content,
         isDismissible: false,
     });
     enablePasswordToggles(form);

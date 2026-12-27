@@ -27,10 +27,16 @@ final readonly class Actor
         return in_array($permission, $this->permissions, true);
     }
 
+    /** Bármelyik elég; üres listánál hamis. */
+    public function canAny(Permission ...$permissions): bool
+    {
+        return array_any($permissions, $this->can(...));
+    }
+
     /** Legalább az egyik jogosultság kell. */
     public function requireAny(Permission ...$permissions): void
     {
-        if (!array_any($permissions, $this->can(...))) {
+        if (!$this->canAny(...$permissions)) {
             throw new ForbiddenException();
         }
     }

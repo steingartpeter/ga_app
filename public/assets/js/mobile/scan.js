@@ -1,0 +1,287 @@
+/*
+ * Szkennelés: az olvasó billentyűzetként ír, és a kód végén Entert küld. Egy képernyőhöz egy szkenner tartozik, amelynek
+ * egyszerre egy mezője aktív. A beolvasott kód változatlanul jut a képernyőhöz: nincs nagybetűsítés és levágás.
+ */
+import { el } from '../core/dom.js';
+import { isTextField, SCAN_GAP_MS, scanKey } from '../core/keys.js';
+import { clearMessage, showError, showMessage } from '../core/message.js';
+
+const BUSY = 'Várja meg az előző művelet végét.';
+const LOOKS_LIKE_CODE = 'Ez vonalkódnak tűnik, nem darabszámnak.';
+const MAX_DIGITS = 5;
+
+/** A képernyő elutasítja a beolvasott kódot: a szöveg a mezőnél jelenik meg, és a kód újra beolvasható. */
+export class ScanRejected extends Error {
+    code = 'SCAN_REJECTED';
+}
+
+/**
+ * @param {HTMLElement} root a képernyő tartalma; művelet közben a gombjai inaktívak
+ */
+export function createScanner(root) {
+    /** Az aktív szkennelt mező, vagy null, ha most nem kód következik. */
+    let active = null;
+    let isBusy = false;
+    let lastCode = null;
+    /** Egy eldobott szkennelés utolsó karakterének ideje; a maradéka nem kerülhet csonka kódként a mezőbe. */
+    let droppedAt = null;
+    const notice = el('div', { class: 'scan-notice', role: 'alert' });
+    root.append(notice);
+
+    // A window elfogó szakasza minden más kezelőt megelőz, így művelet közben az Enter gombot sem nyomhat meg.
+    addEventListener('keydown', onKey, { capture: true });
+
+    function onKey(event) {
+        const kind = scanKey(event);
+        const isEnter = kind === 'enter';
+        if (kind === null || !root.isConnected) {
+            return;
+        }
+        if (document.querySelector('dialog[open]') !== null) {
+            // Az ablak billentyűit a core/keys.js szűri; ha közben bezárul, a kód vége a lap mezőjébe sem kerülhet.
+            droppedAt = isEnter ? null : event.timeStamp;
+            return;
+        }
+        const isTail = droppedAt !== null && event.timeStamp - droppedAt < SCAN_GAP_MS;
+        if (isBusy || isTail) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            const isScan = droppedAt !== null;
+            droppedAt = isEnter ? null : event.timeStamp;
+            // Egyetlen Enter nem szkennelés: nyomva tartott billentyű vagy az olvasó második sorvége.
+            if (isEnter && isScan) {
+                signalError();
+                showMessage(notice, BUSY, { kind: 'warning' });
+            }
+            return;
+        }
+        droppedAt = null;
+        if (active === null || event.target === active.input || isTextField(event.target)) {
+            return;
+        }
+        if (!isEnter && event.key !== ' ') {
+            // A fókusz váltása után a böngésző ezt a karaktert is már a mezőbe írja.
+            active.focus();
+        }
+    }
+
+    /**
+     * Művelet, amely alatt a képernyő foglalt: a gombok inaktívak, a beérkező szkennelés elvész. Az onScan már ebben fut;
+     * a gombbal indított művelet, például a submitOnce(), külön kéri.
+     * @template T
+     * @param {() => Promise<T>} work
+     * @returns {Promise<T>}
+     */
+    async function run(work) {
+        if (isBusy) {
+            throw new ScanRejected(BUSY);
+        }
+        isBusy = true;
+        clearMessage(notice);
+        root.setAttribute('aria-busy', 'true');
+        const buttons = [...root.querySelectorAll('button:not(:disabled)')];
+        buttons.forEach((button) => { button.disabled = true; });
+        try {
+            return await work();
+        } finally {
+            isBusy = false;
+            root.removeAttribute('aria-busy');
+            buttons.forEach((button) => { button.disabled = false; });
+            if (!isTextField(document.activeElement)) {
+                active?.focus();
+            }
+        }
+    }
+
+    /**
+     * Szkennelt mező. Az onScan a kódot kapja; ha hibát dob, a mező aktív marad, a szöveg kijelölve. Siker után az onScan
+     * aktiválja a következő lépést; enélkül ugyanez a mező várja a következő kódot.
+     * @param {{id: string, label: string, onScan: (code: string) => Promise<void>|void}} options
+     * @returns {{element: HTMLElement, input: HTMLInputElement, activate: () => void, clear: () => void}}
+     */
+    function codeField({ id, label, onScan }) {
+        const input = el('input', {
+            id, class: 'scan-input', type: 'text', inputmode: 'none', enterkeyhint: 'go', autocomplete: 'off',
+            autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'aria-describedby': `${id}-status ${id}-error`,
+        });
+        const status = el('p', { class: 'hint', id: `${id}-status`, role: 'status' });
+        const error = el('div', { id: `${id}-error`, role: 'alert' });
+        const manual = el('button', { type: 'button', class: 'button-secondary', 'aria-pressed': 'false' }, 'Kézi beírás');
+        const element = el('div', { class: 'field scan-field' }, el('label', { for: id }, label), input, error, status, manual);
+        const field = { input, focus };
+        /** Igaz: a mező tartalmát már sikeresen feldolgoztuk, egy újabb Enter nem ismétli meg. */
+        let isProcessed = false;
+
+        function focus() {
+            input.focus();
+            input.select();
+        }
+        function clearError() {
+            clearMessage(error);
+            input.removeAttribute('aria-invalid');
+        }
+        function setManual(isManual) {
+            input.inputMode = isManual ? 'text' : 'none';
+            manual.setAttribute('aria-pressed', String(isManual));
+        }
+        function activate() {
+            active = field;
+            focus();
+        }
+
+        input.addEventListener('focus', () => { active = field; });
+        input.addEventListener('input', () => {
+            isProcessed = false;
+            clearError();
+            clearMessage(notice);
+        });
+        manual.addEventListener('click', () => {
+            setManual(manual.getAttribute('aria-pressed') === 'false');
+            // A képernyő-billentyűzet csak új fókusznál veszi figyelembe a váltást.
+            input.blur();
+            activate();
+        });
+        input.addEventListener('keydown', async (event) => {
+            if (event.key !== 'Enter' || event.isComposing) {
+                return;
+            }
+            event.preventDefault();
+            const code = input.value;
+            if (code === '' || isProcessed || event.repeat) {
+                return;
+            }
+            clearError();
+            lastCode = code;
+            // Művelet közben a mező tartalma sem változhat, például beillesztéssel.
+            input.readOnly = true;
+            status.textContent = 'Feldolgozás…';
+            let failure = null;
+            try {
+                await run(() => onScan(code));
+                isProcessed = true;
+                setManual(false);
+            } catch (caught) {
+                failure = caught;
+                // Ami már rögzítve van, azt a mezőben maradt kód újabb Entere nem könyvelheti még egyszer.
+                isProcessed = caught.code === 'REQUEST_ALREADY_RECORDED';
+            }
+            input.readOnly = false;
+            status.textContent = '';
+            if (failure !== null) {
+                // A visszavont vagy már rögzített művelet nem a kód hibája.
+                if (failure.kind === undefined) {
+                    signalError();
+                    input.setAttribute('aria-invalid', 'true');
+                }
+                showError(error, failure);
+                activate();
+            } else if (active === field) {
+                focus();
+            }
+        });
+        return {
+            element,
+            input,
+            activate,
+            clear() {
+                input.value = '';
+                clearError();
+            },
+        };
+    }
+
+    /**
+     * Darabszámmező: 1 és 99 999 között. Az Enter nem könyvel, és a mezőbe olvasott vonalkód nem lesz darabszám.
+     * @param {{id: string, label: string}} options
+     * @returns {{element: HTMLElement, input: HTMLInputElement, activate: () => void, clear: () => void,
+     *     read: () => number|null}} read: a darabszám, vagy null, ha hibás; ilyenkor a hiba a mezőnél látszik
+     */
+    function quantityField({ id, label }) {
+        const input = el('input', {
+            id, class: 'scan-input', type: 'text', inputmode: 'numeric', enterkeyhint: 'done', autocomplete: 'off',
+            'aria-describedby': `${id}-error`,
+        });
+        const error = el('p', { class: 'field-error', id: `${id}-error`, role: 'alert' });
+        const element = el('div', { class: 'field scan-field' }, el('label', { for: id }, label), input, error);
+
+        function show(text) {
+            error.textContent = text;
+            if (text === '') {
+                input.removeAttribute('aria-invalid');
+            } else {
+                input.setAttribute('aria-invalid', 'true');
+            }
+        }
+        function read() {
+            const text = findError(input.value, lastCode);
+            show(text);
+            if (text !== '') {
+                signalError();
+                input.focus();
+                input.select();
+                return null;
+            }
+            return Number(input.value);
+        }
+
+        // Olvasás közben a mező nem ürülhet ki, különben a kód utolsó számjegyei darabszámnak látszanának.
+        input.addEventListener('input', () => show(input.value.length > MAX_DIGITS ? LOOKS_LIKE_CODE : ''));
+        input.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                read();
+            }
+        });
+        // Amíg a darabszám a soros, egy eltévedt szkennelés nem kerülhet az előző kód mezőjébe.
+        input.addEventListener('focus', () => { active = null; });
+        return {
+            element,
+            input,
+            read,
+            activate() {
+                active = null;
+                input.focus();
+                input.select();
+            },
+            clear() {
+                input.value = '';
+                show('');
+            },
+        };
+    }
+
+    return { codeField, quantityField, run };
+}
+
+function findError(text, lastCode) {
+    if (text === '') {
+        return 'Adja meg a darabszámot.';
+    }
+    if (text.length > MAX_DIGITS || text === lastCode || /[^\d\s.,+-]/.test(text)) {
+        return LOOKS_LIKE_CODE;
+    }
+    return /^[1-9]\d*$/.test(text) ? '' : 'A darabszám 1 és 99 999 közötti egész szám legyen.';
+}
+
+let audio = null;
+
+/** Hang és rezgés a hibához: a dolgozó gyakran nem a képernyőt nézi. A szöveget mindig a hívó jeleníti meg. */
+export function signalError() {
+    if (!navigator.userActivation?.hasBeenActive) {
+        // Használat előtt a böngésző mindkettőt tiltja.
+        return;
+    }
+    navigator.vibrate?.([150, 80, 150]);
+    try {
+        audio ??= new AudioContext();
+        audio.resume();
+        const tone = audio.createOscillator();
+        tone.type = 'square';
+        tone.frequency.value = 220;
+        tone.connect(audio.destination);
+        tone.start();
+        tone.stop(audio.currentTime + 0.25);
+    } catch {
+        // Hangeszköz nélkül a szöveg és a rezgés marad.
+    }
+}

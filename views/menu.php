@@ -6,7 +6,7 @@ use App\Domain\User\Permission;
 
 /*
  * A kezdőlapok és a fejléc menüpontjai. Csak már működő oldal kerülhet ide. Az elrejtés kényelmi szolgáltatás: a jogot a
- * kiszolgáló minden kérésnél ellenőrzi.
+ * kiszolgáló minden kérésnél ellenőrzi. A permissions bármelyik eleme elég, és a lista az útvonaléval egyezik.
  */
 return [
     'desktop' => [
@@ -14,7 +14,7 @@ return [
             'path' => '/users',
             'label' => 'Felhasználók',
             'description' => 'Fiókok felvétele, szerepkörök és tulajdonosok, ideiglenes jelszó, zárolás feloldása.',
-            'permission' => Permission::UserManage,
+            'permissions' => [Permission::UserManage],
         ],
     ],
     'mobile' => [],

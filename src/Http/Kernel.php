@@ -17,8 +17,9 @@ use App\Domain\User\AuthService;
 use Throwable;
 
 /**
- * Egy kérés útja: útvonal → munkamenet → CSRF → tevékenység feljegyzése → kötelező jelszócsere → jogosultság → vezérlő.
- * A lejárt munkamenet megelőzi a CSRF-hibát, hogy a felület újbóli belépést kérjen, ne az oldal újratöltését.
+ * Egy kérés útja: útvonal → munkamenet → várt felhasználó → CSRF → tevékenység feljegyzése → kötelező jelszócsere →
+ * jogosultság → vezérlő. A lejárt munkamenet megelőzi a többi hibát, hogy a felület újbóli belépést kérjen, ne az oldal
+ * újratöltését.
  */
 final readonly class Kernel
 {
@@ -47,6 +48,9 @@ final readonly class Kernel
         $context = $route->access->isPublic
             ? new Context($request, $parameters, SessionManager::idFrom($request))
             : $this->authenticated($request, $parameters);
+        if (!$route->access->isPublic && $request->isApi()) {
+            self::assertExpectedUser($route, $context);
+        }
         if ($request->changesState()) {
             Csrf::assertValid($request);
         }
@@ -72,6 +76,22 @@ final readonly class Kernel
         }
 
         return new Context($request, $parameters, $id, $session, $user);
+    }
+
+    /**
+     * A nyitva maradt lap nem kaphat adatot és nem módosíthat annak a nevében, aki közben ugyanebben a böngészőben belépett.
+     * A fejléc nem jogosultság: a felhasználót mindig a munkamenet adja, a válasz pedig nem árulja el, ki ő.
+     */
+    private static function assertExpectedUser(Route $route, Context $context): void
+    {
+        $expected = $context->request->expectedUserId($route->access->withoutExpectedUser);
+        if ($expected !== null && $expected !== $context->user()->user->id) {
+            throw new HttpError(
+                409,
+                ErrorCode::UserChanged,
+                'Ebben a böngészőben közben másik felhasználó lépett be. Töltse újra az oldalt.',
+            );
+        }
     }
 
     private function authorize(Route $route, Context $context): void

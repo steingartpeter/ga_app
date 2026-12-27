@@ -5,7 +5,7 @@ declare(strict_types=1);
 /** @var App\Domain\User\CurrentUser $currentUser @var string $surface A két kezdőlap közös menüje. */
 $items = array_filter(
     (require __DIR__ . '/menu.php')[$surface],
-    static fn (array $item): bool => $currentUser->actor->can($item['permission']),
+    static fn (array $item): bool => $currentUser->actor->canAny(...$item['permissions']),
 );
 ?>
 <?php if ($items === []): ?>

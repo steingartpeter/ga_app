@@ -4,9 +4,17 @@ Szerződés a háttér és a felület között. Az üzleti szabályok forrása a
 
 ## Közös szabályok
 
-**Formátum.** Az `/api/` kezdetű címek JSON-t adnak, minden más HTML-oldalt. A kérés törzse JSON (`Content-Type: application/json`), legfeljebb 64 KB. Siker: `{"data": …}`. Hiba: `{"error": {"code": "…", "message": "…", "details": {…}}}`; a `message` magyar és megjeleníthető, a `details` elhagyható. Időpont: UTC, `2026-12-27T08:15:00Z` alakban; a felület `Europe/Budapest` szerint jeleníti meg. Megjelenítés csak `textContent`-tel, sablonban `e()`-vel.
+**Formátum.** Az `/api/` kezdetű címek JSON-t adnak, minden más HTML-oldalt. A kérés törzse JSON (`Content-Type: application/json`), legfeljebb 64 KB. Siker: `{"data": …}`. Hiba: `{"error": {"code": "…", "message": "…", "details": {…}}}`; a `message` magyar és megjeleníthető, a `details` elhagyható. Időpont (`…_at`, `…_until` nevű mező): UTC, `2026-12-27T08:15:00Z` alakban; a felület `Europe/Budapest` szerint jeleníti meg. Kizárólag dátum (például `departed_on`): `2026-12-27`, átszámítás nélkül. A mezők típusa szigorú: a `"5"` nem szám, az `1` nem logikai érték; elhagyható mezőnél a hiány és a `null` ugyanaz. Listaelem hibájánál a `details.field` a helyét is megadja, például `packages.0.package_number`. Megjelenítés csak `textContent`-tel, sablonban `e()`-vel.
 
 **Munkamenet.** A `__Host-ga_session` sütit a böngésző kezeli, JavaScriptből nem olvasható. HTTPS kell.
+
+**Várt felhasználó.** Minden bejelentkezett lapról induló `/api/` kérés, a háttérfrissítés is, `X-Expected-User` fejlécben küldi a lap felhasználójának azonosítóját (a `<body data-user-id>` értéke). Így a nyitva maradt lap nem kap adatot annak a nevében, aki közben ugyanabban a böngészőben belépett.
+
+- Eltérésnél 409 `USER_CHANGED`: a lapot zárolni kell, az adatait eltávolítani, és csak az újratöltés segít. A válasz nem nevezi meg a másik felhasználót, és az ő munkamenetét nem hosszabbítja meg.
+- Hiányzó vagy nem pozitív egész értéknél 422 `INVALID_INPUT`, `details.field`: `X-Expected-User`.
+- Az ellenőrzés sorrendje: munkamenet (401) → várt felhasználó (409, 422) → CSRF → tevékenység feljegyzése → ideiglenes jelszó → jogosultság.
+- Kivétel: a `GET /api/session` kérésben elhagyható, de ha szerepel, ott is számít. A nyilvános `POST /api/login` és a HTML-oldalak nem vizsgálják.
+- Nem jogosultság: a jog és a tulajdonosi szűrő mindig a munkamenetből származik.
 
 **CSRF.** Minden nem GET kéréshez `X-CSRF-Token` fejléc kell, a belépéshez is. A token forrása:
 
@@ -18,11 +26,11 @@ Szerződés a háttér és a felület között. Az üzleti szabályok forrása a
 - irodai felület: átlépés a `/login?return=<az oldal útvonala>` címre;
 - mobil felület: a képernyő elhagyása nélkül jelszó kérése, `POST /api/login` a meglévő tokennel (az a lejárat után is érvényes), a válasz új tokenjének átvétele, majd a függő kérés megismétlése. Ha közben a süti is elveszett, a válasz 403 `CSRF_INVALID`; ekkor a belépőoldal betöltése ad új sütit és tokent.
 
-Mindkettőt a `public/assets/js/core/api.js` végzi: a képernyők csak a `request()` függvényét hívják. Mobilon a `startRelogin()` (`js/mobile/relogin.js`) kapcsolja be a helyben kért jelszót. Ha egy másik lapon történt újbóli belépés miatt a válasz 403 `CSRF_INVALID`, a modul a `GET /api/session` válaszából veszi át az új tokent, és a kérést csak akkor ismétli meg, ha a felhasználó ugyanaz. Eltérésnél a lap zárolódik: minden további `request()` azonnal `USER_CHANGED` hibát ad, és csak az újratöltés segít.
+Mindkettőt a `public/assets/js/core/api.js` végzi: a képernyők csak a `request()` függvényét hívják. Mobilon a `startRelogin()` (`js/mobile/relogin.js`) kapcsolja be a helyben kért jelszót. Ha egy másik lapon történt újbóli belépés miatt a válasz 403 `CSRF_INVALID`, a modul a `GET /api/session` válaszából veszi át az új tokent, és a kérést csak akkor ismétli meg, ha a felhasználó ugyanaz. Eltérésnél, vagy ha a kiszolgáló válasza `USER_CHANGED`, a lap zárolódik: minden további `request()` azonnal `USER_CHANGED` hibát ad, és csak az újratöltés segít.
 
 **Háttérfrissítés.** Az időzítővel induló automatikus lekérdezés `X-Background-Refresh: 1` fejlécet küldjön: így nem számít tevékenységnek, és nem tartja életben a munkamenetet.
 
-**Ismétlés.** A készletmozgások és a beérkeztetés későbbi végpontjai `request_id` (UUID) mezőt kapnak. Ezt a felület a művelet indításakor egyszer állítja elő, és hálózati hiba, 401 vagy 503 után változatlan tartalommal, ugyanazzal az azonosítóval küldi újra; így nem könyvelődik kétszer. A lenti végpontoknak nincs `request_id`-ja, helyette:
+**Ismétlés.** A készletmozgások és a beérkeztetés későbbi végpontjai `request_id` (UUID) mezőt kapnak. Ezt a felület a művelet indításakor egyszer állítja elő, és hálózati hiba, 401, 500 vagy 503 után változatlan tartalommal, ugyanazzal az azonosítóval küldi újra; így nem könyvelődik kétszer. A képernyők ezeket a végpontokat csak a `submitOnce()` függvénnyel (`js/core/pending.js`) hívják, nem közvetlenül a `request()`-tel: az állítja elő az azonosítót, menti a függő kérést, és kezeli az ismétlést. A függő kérés a `POST /api/requests/cancel` végponttal vonható vissza. Hiányzó vagy hibás alakú azonosító: 422 `INVALID_INPUT`, `details.field`: `request_id`. A lenti végpontoknak nincs `request_id`-ja, helyette:
 
 - a módosítás `version` mezője miatt a már végrehajtott kérés ismétlése 409 `CONCURRENT_CHANGE`; az adatlap újratöltése megmutatja az eredményt;
 - a felvétel ismétlése 409 `USERNAME_EXISTS`;
@@ -39,6 +47,7 @@ Mindkettőt a `public/assets/js/core/api.js` végzi: a képernyők csak a `reque
 | 403 | `FORBIDDEN` | Nincs jogosultság |
 | 404 | `NOT_FOUND` | Nincs ilyen cím |
 | 405 | `METHOD_NOT_ALLOWED` | Más HTTP-mód kell, az `Allow` fejléc szerint |
+| 409 | `USER_CHANGED` | A böngészőben közben másik felhasználó lépett be; semmi nem történt, a lapot újra kell tölteni. A `POST /api/login` nem adja |
 | 413, 415 | `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` | Túl nagy vagy nem JSON törzs |
 | 422 | `INVALID_INPUT` | Hibás mező; a `details.field` megnevezheti |
 | 500 | `INTERNAL_ERROR` | Váratlan hiba; módosító kérésnél nem tudni, végbement-e a művelet. A `details.error_id` alapján kereshető a naplóban |
@@ -56,7 +65,7 @@ Oldalaknál a 401 átirányítás a belépőoldalra, a `PASSWORD_CHANGE_REQUIRED
 | `GET /users` | `user.manage` | `desktop/users` |
 | `GET /users/{id}` | `user.manage` | `desktop/user` |
 
-A `views/layout.php` a közös keret, a `views/error.php` a hibaoldal, a `views/menu.php` a menüpontok listája a hozzájuk tartozó joggal. A `felület/oldal` sablonhoz a `public/assets/js/felület/oldal.js` modul töltődik be. A sablonok változói:
+A `views/layout.php` a közös keret, a `views/error.php` a hibaoldal, a `views/menu.php` a menüpontok listája; a `permissions` bármelyik eleme elég a megjelenéshez, és a lista az útvonaléval egyezik. A `felület/oldal` sablonhoz a `public/assets/js/felület/oldal.js` modul töltődik be. A sablonok változói:
 
 - belépés: `$returnTo` (ellenőrzött belső cím vagy `NULL`);
 - jelszócsere: `$returnTo`, `$isTemporary`, `$currentUser`;
@@ -123,7 +132,7 @@ Válasz: `{"data": {"redirect": "/users", "csrf_token": "…"}}`. Az aktuális e
 
 ### `GET /api/session`
 
-Hozzáférés: bejelentkezve.
+Hozzáférés: bejelentkezve. Az `X-Expected-User` itt elhagyható.
 
 ```json
 {"data": {"user": {"id": 1, "username": "anna", "display_name": "Minta Anna"}, "surface": "desktop",
@@ -131,6 +140,26 @@ Hozzáférés: bejelentkezve.
 ```
 
 A `permissions` csak a megjelenítéshez való; a jogot a kiszolgáló minden kérésnél ellenőrzi.
+
+## Függő kérések
+
+### `POST /api/requests/cancel`
+
+Hozzáférés: bejelentkezve, külön jog nélkül; csak a saját kérés vonható vissza. Törzs: `{"request_id": "<uuid>"}`, a függő kérés azonosítója.
+
+```json
+{"data": {"recorded": false}}
+```
+
+- `false`: a művelet nem könyvelődött, és ezzel az azonosítóval már nem is fog: a késve megérkező eredeti kérés válasza 409 `REQUEST_ID_REUSED`. A mentett kérés törölhető, a művelet új azonosítóval elölről kezdhető.
+- `true`: az eredeti művelet már rögzítve van, a visszavonás nem változtatott semmit. A mentett kérés törölhető, a friss adatokat be kell tölteni.
+
+A még futó eredeti kérést megvárja, ezért a válasz akár 15 másodpercig is tarthat. Bármikor megismételhető azonos törzzsel; ha nem érkezik válasz, a mentett kérést meg kell tartani.
+
+| HTTP | Kód | Jelentés |
+|---|---|---|
+| 409 | `REQUEST_ID_REUSED` | Az azonosítót más felhasználó kérése használta |
+| 503 | `BUSY_TRY_AGAIN` | Az eredeti kérés még fut; a visszavonás nem történt meg, ismételhető |
 
 ## Felhasználók
 

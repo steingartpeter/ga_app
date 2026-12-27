@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Interface\Outbox;
 
 use App\Core\Repository;
+use App\Core\UtcTime;
 use App\Interface\Transport\TransportSettings;
 use LogicException;
 use PDO;
@@ -142,10 +143,14 @@ final class OutboxRepository extends Repository
         );
     }
 
-    /** A felületi lista: sikertelen, már hibázott és csatorna nélkül várakozó küldések. @return list<array<string, mixed>> */
+    /**
+     * A felületi lista: sikertelen, már hibázott és csatorna nélkül várakozó küldések, ISO UTC időpontokkal.
+     *
+     * @return list<array<string, mixed>>
+     */
     public function problems(int $limit, int $offset): array
     {
-        return $this->execute(
+        return UtcTime::rowsToIso($this->execute(
             "SELECT o.id, o.owner_id, w.code AS owner_code, c.code AS channel_code,
                     CASE WHEN o.channel_id IS NULL THEN 'NO_CHANNEL'
                          WHEN o.status <> 'FAILED' AND c.is_active = 0 THEN 'CHANNEL_INACTIVE'
@@ -159,7 +164,7 @@ final class OutboxRepository extends Repository
              WHERE o.status <> 'SENT' AND (o.status = 'FAILED' OR o.channel_id IS NULL OR o.last_error IS NOT NULL
                    OR c.is_active = 0)
              ORDER BY o.id DESC LIMIT {$limit} OFFSET {$offset}",
-        )->fetchAll(PDO::FETCH_ASSOC);
+        )->fetchAll(PDO::FETCH_ASSOC));
     }
 
     /** @param array<string, int|string> $parameters */

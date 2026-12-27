@@ -18,7 +18,7 @@ $user = ($currentUser ?? null)?->user;
 $isLimited = $user?->hasTemporaryPassword() ?? true;
 $menu = $isLimited ? [] : array_filter(
     (require __DIR__ . '/menu.php')[$surface],
-    static fn (array $item): bool => $currentUser->actor->can($item['permission']),
+    static fn (array $item): bool => $currentUser->actor->canAny(...$item['permissions']),
 );
 ?>
 <!DOCTYPE html>
@@ -43,7 +43,9 @@ $menu = $isLimited ? [] : array_filter(
 <?php else: ?>
     <a class="brand" href="<?= $isMobile ? '/m' : '/' ?>">Raktári nyilvántartó</a>
 <?php endif; ?>
-<?php if ($user !== null && !$isMobile): ?>
+<?php if ($user !== null && $isMobile): ?>
+    <span class="account-name"><span class="visually-hidden">Bejelentkezve: </span><?= e($user->displayName) ?></span>
+<?php elseif ($user !== null): ?>
 <?php if ($menu !== []): ?>
     <nav class="main-nav" aria-label="Főmenü">
 <?php foreach ($menu as $item): ?>

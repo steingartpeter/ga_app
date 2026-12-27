@@ -33,7 +33,6 @@ A `CLAUDE.md`, a `spec-01` és a `spec-02` már tartalmazza. A séma és a kód 
 
 - **Specifikáció (2026-12-27):** `docs/spec-04-raktari-kepernyok.md`, elfogadva. Az éles indulás előtt ezen túl kell még: képernyő a sérült áru zárolt helyre viteléhez, valamint a tárhelyek és tulajdonosok egyszeri betöltése táblázatból.
 
-- **Felhasználóváltás közös böngészőben:** módosító kérést a felület más nevében már nem küld el. Olvasó kérésnél ehhez kiszolgálói ellenőrzés kell (például a várt felhasználó azonosítója fejlécben), mielőtt az első, adatot lekérő raktári képernyő elkészül.
 
 ## Nyitott kérdések
 

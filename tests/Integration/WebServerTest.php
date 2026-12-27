@@ -22,7 +22,8 @@ return static function (Suite $suite): void {
             env_vars: ['GA_APP_LOCAL_CONFIG' => $configFile] + getenv(),
         );
         $cookies = [];
-        $request = static function (string $method, string $path, ?array $data = null, string $csrf = '') use ($address, &$cookies): array {
+        $userId = '';
+        $request = static function (string $method, string $path, ?array $data = null, string $csrf = '') use ($address, &$cookies, &$userId): array {
             $headers = [];
             $curl = curl_init("http://{$address}{$path}");
             curl_setopt_array($curl, [
@@ -32,7 +33,7 @@ return static function (Suite $suite): void {
                 CURLOPT_PROXY => '',
                 // A curl a „/../” részt különben kiszedné, és a kilépési kísérlet el sem jutna a kiszolgálóhoz.
                 CURLOPT_PATH_AS_IS => true,
-                CURLOPT_HTTPHEADER => ['Content-Type: application/json', "X-CSRF-Token: {$csrf}"],
+                CURLOPT_HTTPHEADER => ['Content-Type: application/json', "X-CSRF-Token: {$csrf}", "X-Expected-User: {$userId}"],
                 // A Secure sütit a curl HTTP-n nem küldené vissza, ezért a teszt maga kezeli.
                 CURLOPT_COOKIE => implode('; ', array_map(static fn (string $k): string => "{$k}={$cookies[$k]}", array_keys($cookies))),
                 CURLOPT_HEADERFUNCTION => static function ($curl, string $line) use (&$headers, &$cookies): int {
@@ -53,6 +54,9 @@ return static function (Suite $suite): void {
             }
             $text = curl_exec($curl);
             Assert::true($text !== false, 'A kiszolgáló nem válaszolt: ' . curl_error($curl));
+
+            // Belépés után minden kérés a lap felhasználójával megy.
+            $userId = json_decode($text, true)['data']['user_id'] ?? $userId;
 
             return [curl_getinfo($curl, CURLINFO_RESPONSE_CODE), $text, $headers];
         };

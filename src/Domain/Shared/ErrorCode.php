@@ -84,6 +84,7 @@ enum ErrorCode: string
     case UnsupportedMediaType = 'UNSUPPORTED_MEDIA_TYPE';
     case InternalError = 'INTERNAL_ERROR';
     case CsrfInvalid = 'CSRF_INVALID';
+    case UserChanged = 'USER_CHANGED';
 
     case Unauthenticated = 'UNAUTHENTICATED';
     case LoginFailed = 'LOGIN_FAILED';

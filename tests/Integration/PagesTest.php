@@ -18,7 +18,8 @@ return static function (Suite $suite): void {
         Assert::same($status, $response->status);
         $html = $response->body;
         Assert::true(
-            preg_match('/<script|<style|\sstyle=|\son\w+=|javascript:/i', WebApp::withoutModule($html), $match) === 0,
+            // Az attribútum csak címkén belül számít: szövegként, átalakítva a felhasználó nevében is állhat.
+            preg_match('/<script|<style|<[^>]*\s(?:style|on\w+)\s*=|javascript:/i', WebApp::withoutModule($html), $match) === 0,
             'Beágyazott script vagy style: ' . ($match[0] ?? ''),
         );
         preg_match_all('~(?:href|src)="(/index\.php/[^"]+)"~', $html, $modules);
@@ -82,7 +83,8 @@ return static function (Suite $suite): void {
             'pattern',
         );
         foreach (array_merge(...array_values(require __DIR__ . '/../../views/menu.php')) as $item) {
-            Assert::same([$item['permission']], $routes[$item['path']]->permissions, $item['path']);
+            Assert::true($item['permissions'] !== [], "{$item['path']}: jog nélküli menüpont senkinek nem látszik.");
+            Assert::same($item['permissions'], $routes[$item['path']]->permissions, $item['path']);
         }
     });
 

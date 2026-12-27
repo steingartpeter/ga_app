@@ -69,11 +69,103 @@ return static function (Suite $suite): void {
             }
             $checked++;
         }
-        Assert::same(9, $checked, 'Állapotváltoztató végpontok száma');
+        Assert::same(10, $checked, 'Állapotváltoztató végpontok száma');
         Browser::error($web->browser()->post('/api/login'), 403, 'CSRF_INVALID');
         $w->assertUnchanged($before, 'A CSRF-hibás kérés változást hagyott');
         Assert::same($files, array_map(file_get_contents(...), $web->sessionFiles()), 'A hibás kérés meghosszabbította a munkamenetet');
         Browser::data($b->get('/api/session'));
+    });
+
+    $suite->integration('AC-116 Várt felhasználó nélkül minden védett végpont 422, eltérőnél 409, változás és tevékenység nélkül', static function (World $w) use ($url, $name, $isApi): void {
+        $web = $w->web();
+        $web->account('anna', ['admin']);
+        $id = $web->account('cel', ['auditor']);
+        $b = $web->loggedIn('anna');
+        $before = $w->snapshot();
+        $files = array_map(file_get_contents(...), $web->sessionFiles());
+        $web->clock->advance('1 minute');
+        $optional = [];
+        $checked = 0;
+        foreach ($web->http->router->routes() as $route) {
+            if (!$isApi($route) || $route->access->isPublic) {
+                continue;
+            }
+            // A null fejléc nélküli kérés. A CSRF-token is hibás: a felhasználó ellenőrzése megelőzi.
+            foreach ([null, '', '0', '-1', '1.0', '01', ' 1', "1\n", 'anna', '1, 1', str_repeat('9', 19)] as $value) {
+                if ($route->access->withoutExpectedUser && ($value === null || $value === '')) {
+                    $optional[$name($route)] = true;
+                    continue;
+                }
+                $page = clone $b;
+                $page->csrf = '';
+                $page->expectedUser = $value;
+                $error = Browser::error($page->send($route->method, $url($route, $id), ['version' => 1]), 422, 'INVALID_INPUT');
+                Assert::same('X-Expected-User', $error['details']['field'], $name($route));
+            }
+            $page = clone $b;
+            $page->csrf = '';
+            $page->expectedUser = $id;
+            Browser::error($page->send($route->method, $url($route, $id), ['version' => 1]), 409, 'USER_CHANGED');
+            $checked++;
+        }
+        Assert::true($checked >= 13, 'Kimaradt végpontok.');
+        Assert::same(['GET /api/session'], array_keys($optional), 'Várt felhasználó nélkül is hívható végpontok');
+        $w->assertUnchanged($before, 'Az elutasított kérés változást hagyott');
+        Assert::same($files, array_map(file_get_contents(...), $web->sessionFiles()), 'Az elutasított kérés meghosszabbította a munkamenetet');
+
+        $b->expectedUser = null;
+        Assert::same('anna', Browser::data($b->get('/api/session'))['user']['username']);
+        Assert::same([200, 200], [$b->get('/users')->status, $b->get('/m')->status], 'Az oldalaknak nem kell a fejléc.');
+    });
+
+    $suite->integration('AC-114 Másik felhasználó sütijével a nyitott lap nem kap adatot, és a másik nevét sem tudja meg', static function (World $w): void {
+        $web = $w->web();
+        $annaId = $web->account('anna', ['admin']);
+        $belaId = $web->account('bela', ['admin']);
+        $page = $web->loggedIn('anna');
+        $other = $web->loggedIn('bela');
+        $page->cookie = $other->cookie;
+        $files = array_map(file_get_contents(...), $web->sessionFiles());
+        $web->clock->advance('5 minutes');
+        foreach ([[], ['X-Background-Refresh' => '1']] as $headers) {
+            foreach (['/api/users', "/api/users/{$annaId}", '/api/session'] as $path) {
+                $response = $page->get($path, $headers);
+                Assert::same(['code', 'message'], array_keys(Browser::error($response, 409, 'USER_CHANGED')));
+                Assert::notContains('bela', $response->body);
+                Assert::true(!isset($response->headers['Set-Cookie']), 'A válasz sütit ad.');
+            }
+        }
+        // A kilépés sem a másik felhasználót lépteti ki, érvényes tokennel sem.
+        $page->csrf = $other->csrf;
+        Browser::error($page->post('/api/logout'), 409, 'USER_CHANGED');
+        Assert::same($files, array_map(file_get_contents(...), $web->sessionFiles()), 'A másik felhasználó tevékenysége megváltozott');
+        Browser::data($other->get('/api/users'));
+
+        // A fejléc nem jogosultság: nyilvános belépésnél hatástalan, lejárt munkamenetnél pedig a 401 az első.
+        $page->expectedUser = 'hibas';
+        Assert::same($belaId, Browser::data($page->login('bela', WebApp::PASSWORD))['user_id']);
+        $web->clock->advance('31 minutes');
+        foreach ([null, 'hibas', $annaId] as $value) {
+            $other->expectedUser = $value;
+            Browser::error($other->get('/api/users'), 401, 'UNAUTHENTICATED');
+        }
+    });
+
+    $suite->integration('AC-114 Ideiglenes jelszónál is a felhasználó ellenőrzése az első', static function (World $w): void {
+        $web = $w->web();
+        $annaId = $web->account('anna', ['admin']);
+        $id = $web->account('bela', ['auditor']);
+        $password = Browser::data($web->loggedIn('anna')->post("/api/users/{$id}/temporary-password", ['version' => 1]))['temporary_password'];
+        $b = $web->browser();
+        Browser::data($b->login('bela', $password));
+        Browser::error($b->get('/api/session'), 403, 'PASSWORD_CHANGE_REQUIRED');
+        $b->expectedUser = $annaId;
+        foreach (['GET' => '/api/session', 'POST' => '/api/password'] as $method => $path) {
+            Browser::error($b->send($method, $path, []), 409, 'USER_CHANGED');
+        }
+        $b->expectedUser = null;
+        Browser::error($b->post('/api/password'), 422, 'INVALID_INPUT');
+        Browser::error($b->get('/api/users'), 422, 'INVALID_INPUT');
     });
 
     $suite->integration('AC-111 Munkamenet nélkül a belépőoldalakon kívül minden útvonal elutasított', static function (World $w) use ($url, $name, $isApi, $public): void {

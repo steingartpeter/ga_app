@@ -9,11 +9,13 @@ use App\Core\Response;
 use App\Core\SessionManager;
 use App\Http\Kernel;
 
-/** Egy böngésző: megőrzi a sütit és a legutóbb kapott CSRF-tokent. */
+/** Egy böngésző nyitott lapja: megőrzi a sütit, a legutóbb kapott CSRF-tokent és a lap felhasználóját. */
 final class Browser
 {
     public string $cookie = '';
     public string $csrf = '';
+    /** Minden /api/ kérés X-Expected-User fejléce, az utolsó sikeres belépésé; NULL: a fejléc elmarad. */
+    public int|string|null $expectedUser = null;
 
     public function __construct(private readonly Kernel $kernel, private readonly string $address)
     {
@@ -32,7 +34,7 @@ final class Browser
             $method,
             $parts[0],
             $query,
-            $headers + ($isRead ? [] : ['Content-Type' => 'application/json']
+            $headers + $this->expectation($parts[0]) + ($isRead ? [] : ['Content-Type' => 'application/json']
                 + ($this->csrf === '' ? [] : ['X-CSRF-Token' => $this->csrf])),
             $this->cookie === '' ? [] : [SessionManager::COOKIE => $this->cookie],
             $isRead ? '' : json_encode((object) $body, JSON_THROW_ON_ERROR),
@@ -84,6 +86,14 @@ final class Browser
         return $error;
     }
 
+    /** @return array<string, string> */
+    private function expectation(string $path): array
+    {
+        return $this->expectedUser === null || !str_starts_with($path, '/api/')
+            ? []
+            : ['X-Expected-User' => (string) $this->expectedUser];
+    }
+
     private function remember(Response $response): void
     {
         $name = preg_quote(SessionManager::COOKIE, '/');
@@ -94,7 +104,9 @@ final class Browser
             $this->csrf = $match[1];
         }
         if (($response->headers['Content-Type'] ?? '') === 'application/json; charset=utf-8') {
-            $this->csrf = json_decode($response->body, true)['data']['csrf_token'] ?? $this->csrf;
+            $data = json_decode($response->body, true)['data'] ?? [];
+            $this->csrf = $data['csrf_token'] ?? $this->csrf;
+            $this->expectedUser = $data['user_id'] ?? $this->expectedUser;
         }
     }
 }

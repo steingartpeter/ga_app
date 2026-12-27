@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Core;
 
 use App\Domain\Shared\ErrorCode;
+use App\Domain\Shared\RequestId;
 use App\Domain\Shared\ValidationException;
 use JsonException;
 use SensitiveParameter;
@@ -12,6 +13,7 @@ use SensitiveParameter;
 /** Egy HTTP-kérés. A tesztek webkiszolgáló nélkül, közvetlenül hozzák létre. */
 final readonly class Request
 {
+    private const string EXPECTED_USER = 'X-Expected-User';
     private const int MAX_BODY_BYTES = 65_536;
     private const int MAX_JSON_DEPTH = 16;
 
@@ -95,6 +97,23 @@ final readonly class Request
     }
 
     /**
+     * A lap felhasználója, ahogy a felület tudja. Csak összevetésre való: jogot és szűrőt nem adhat.
+     *
+     * @return int|null NULL: a fejléc hiányzik, és ez itt megengedett
+     */
+    public function expectedUserId(bool $isOptional): ?int
+    {
+        $value = $this->header(self::EXPECTED_USER);
+        if ($value === '' && $isOptional) {
+            return null;
+        }
+
+        return preg_match('/\A[1-9][0-9]{0,17}\z/', $value) === 1
+            ? (int) $value
+            : throw JsonObject::invalid(self::EXPECTED_USER);
+    }
+
+    /**
      * A közvetlen kapcsolat címe. Megbízható proxy mögött a továbbított lista utolsó, nem proxy eleme: az előtte állókat
      * a kliens is beírhatta.
      *
@@ -123,7 +142,7 @@ final readonly class Request
     {
         $value = $this->query[$name] ?? null;
         if ($value !== null && (!is_string($value) || !mb_check_encoding($value, 'UTF-8'))) {
-            throw self::invalid($name);
+            throw JsonObject::invalid($name);
         }
 
         return $value === '' ? null : $value;
@@ -136,7 +155,7 @@ final readonly class Request
             return $default;
         }
         if (preg_match('/\A\d{1,9}\z/', $value) !== 1) {
-            throw self::invalid($name);
+            throw JsonObject::invalid($name);
         }
 
         return (int) $value;
@@ -146,48 +165,54 @@ final readonly class Request
 
     public function string(string $name): string
     {
-        $value = $this->json()[$name] ?? null;
-
-        return is_string($value) ? $value : throw self::invalid($name);
+        return $this->json()->string($name);
     }
 
     public function optionalString(string $name): ?string
     {
-        return ($this->json()[$name] ?? null) === null ? null : $this->string($name);
+        return $this->json()->optionalString($name);
     }
 
     public function int(string $name): int
     {
-        $value = $this->json()[$name] ?? null;
+        return $this->json()->int($name);
+    }
 
-        return is_int($value) ? $value : throw self::invalid($name);
+    public function optionalInt(string $name): ?int
+    {
+        return $this->json()->optionalInt($name);
+    }
+
+    public function bool(string $name): bool
+    {
+        return $this->json()->bool($name);
     }
 
     /** @return list<string> */
     public function strings(string $name): array
     {
-        return $this->listOf($name, is_string(...));
+        return $this->json()->strings($name);
     }
 
     /** @return list<int> */
     public function ints(string $name): array
     {
-        return $this->listOf($name, is_int(...));
+        return $this->json()->ints($name);
     }
 
-    /** @return list<mixed> */
-    private function listOf(string $name, callable $isValid): array
+    /** @return list<JsonObject> */
+    public function objects(string $name): array
     {
-        $value = $this->json()[$name] ?? null;
-        if (!is_array($value) || !array_is_list($value) || !array_all($value, static fn (mixed $v): bool => $isValid($v))) {
-            throw self::invalid($name);
-        }
-
-        return $value;
+        return $this->json()->objects($name);
     }
 
-    /** @return array<array-key, mixed> */
-    private function json(): array
+    /** Az ismételhető műveletek azonosítója; hiánya is hiba. */
+    public function requestId(): RequestId
+    {
+        return new RequestId($this->string('request_id'));
+    }
+
+    private function json(): JsonObject
     {
         if (strlen($this->body) > self::MAX_BODY_BYTES) {
             throw new HttpError(413, ErrorCode::PayloadTooLarge, 'A kérés túl nagy.');
@@ -202,16 +227,8 @@ final readonly class Request
             $data = null;
         }
 
-        return is_array($data) ? $data : throw new ValidationException(ErrorCode::InvalidInput, 'A kérés törzse hibás.');
-    }
-
-    private static function invalid(string $name): ValidationException
-    {
-        // A név mindig a kódból való, nem a kérésből.
-        return new ValidationException(
-            ErrorCode::InvalidInput,
-            "Hiányzó vagy hibás mező: {$name}.",
-            ['field' => $name],
-        );
+        return is_array($data)
+            ? new JsonObject($data)
+            : throw new ValidationException(ErrorCode::InvalidInput, 'A kérés törzse hibás.');
     }
 }
