@@ -12,6 +12,7 @@ final class AuditLog extends Repository
     /**
      * @param Actor|null $actor NULL: felhasználó nélküli rendszerfolyamat
      * @param int|null $ownerId NULL: tulajdonoshoz nem köthető rekord, például bejövő fájl
+     * @param int|null $entityId NULL: nem létező rekordra vonatkozó kísérlet, például belépés ismeretlen névvel
      * @param array<string, mixed>|null $old
      * @param array<string, mixed>|null $new
      */
@@ -20,7 +21,7 @@ final class AuditLog extends Repository
         ?int $ownerId,
         string $action,
         string $entityType,
-        int $entityId,
+        ?int $entityId,
         ?RequestId $requestId = null,
         ?array $old = null,
         ?array $new = null,

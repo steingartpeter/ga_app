@@ -8,11 +8,54 @@ MySQL 8.4, InnoDB, `utf8mb4`. Az üzleti szabályok forrása a `docs/spec-01-ala
 2. A `config/local.example.php` másolata `config/local.php` néven, a jelszavakkal kitöltve.
 3. `php bin/migrate.php`
 4. MySQL-rendszergazdaként, alapértelmezett adatbázis megadása nélkül: `mysql < database/setup/02_app_grants.sql`. Minden új tábla után bővíteni kell, és újra futtatni.
+5. A `storage` mappa a webkiszolgáló PHP-folyamatának tulajdonába kerül, a csoport és mások jogai nélkül: `chmod -R go= storage`. A cron-folyamatok ugyanezzel a felhasználóval futnak. A `config/local.php` is csak neki legyen olvasható.
+6. Webkiszolgáló: lásd lent.
+7. Az első admin, ugyanazzal a felhasználóval: `php bin/create-admin.php <felhasználónév> "<megjelenített név>"`. A parancs egyszer kiírja az ideiglenes jelszót, amely 72 óráig érvényes; a kimenetet ne irányítsd fájlba. Ha később egyetlen admin sem tud belépni: `php bin/create-admin.php --reset <felhasználónév>`.
+
+### Webkiszolgáló
+
+- A gyökérmappa a `public/`; semmi más nem lehet elérhető. A létező statikus fájlt a kiszolgáló adja, minden más kérés a `public/index.php` fájlhoz megy. Más PHP-fájl nem futtatható.
+- **HTTPS kötelező:** a süti `Secure` jelzésű, ezért titkosítatlan kapcsolaton nem lehet belépni. A HTTP-kéréseket a kiszolgáló HTTPS-re irányítsa át. Belső hálózaton a saját hitelesítő szervezet tanúsítványa is megfelel, ha az eszközök elfogadják.
+- Az első HTTPS-válasz után a böngésző egy évig csak HTTPS-en éri el a gépnevet (`Strict-Transport-Security`), és a tanúsítványhibát sem engedi átlépni. A megbízható tanúsítványnak ezért az éles indulás előtt készen kell lennie, a megújításáról gondoskodni kell.
+- A PHP válaszai tartalmazzák a biztonsági fejléceket; a statikus fájlokra a kiszolgáló tegye rá az `X-Content-Type-Options: nosniff` fejlécet.
+- Fordított proxy mögött a `config/local.php` `security.trusted_proxies` listájába a proxy IP-címe kell. Enélkül minden felhasználó a proxy címén osztozik, és 30 hibás próbálkozás mindenki belépését 15 percre leállítja.
+- IPv6-nál a korlát az első 64 bitre szól, ez rendszerint egy teljes helyi hálózat. Ha a raktár eszközei IPv6-on érnék el a kiszolgálót, közösen osztoznának a 30 próbálkozáson; a belső nevet ezért IPv4-címre érdemes feloldani.
+- A webkiszolgáló naplójába a kérés törzse és a sütik nem kerülhetnek.
+
+Példa nginxhez (a neveket és az útvonalakat ki kell tölteni):
+
+```nginx
+server {
+    listen 80;
+    server_name raktar.example;
+    return 301 https://$server_name$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name raktar.example;
+    ssl_certificate     /etc/ssl/raktar.crt;
+    ssl_certificate_key /etc/ssl/raktar.key;
+    root /srv/ga_app/public;
+    client_max_body_size 1m;
+
+    location / { try_files $uri /index.php$is_args$args; }
+    location = /index.php {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root/index.php;
+        fastcgi_pass unix:/run/php/php-fpm.sock;
+    }
+    location ~ \.php$ { return 404; }
+    location /assets/ { add_header X-Content-Type-Options nosniff always; }
+}
+```
+
+Fejlesztéshez elég a `php -S localhost:8000 -t public`: a böngészők többsége a `localhost` címen HTTP-n is elfogadja a `Secure` sütit.
 
 | Felhasználó | Használja | Jog |
 |---|---|---|
 | `ga_app_migrator` | `bin/migrate.php` | Séma- és adatmódosítás az adatbázisban |
-| `ga_app_app` | web, cron | Táblánként megadott jogok; a naplókon csak `SELECT` és `INSERT` |
+| `ga_app_app` | web, cron | Táblánként megadott jogok; a naplókon csak `SELECT` és `INSERT`; a `users` táblán az `UPDATE` oszlopszintű, a felhasználónév nem írható át |
 
 ## Migrációk
 
@@ -34,6 +77,7 @@ php bin/migrate.php resolve 0014 pending   # nincs meg, fusson újra
 |---|---|---|
 | `owners` | Készlettulajdonosok | |
 | `users`, `roles`, `permissions` | Felhasználók, szerepkörök, jogosultságok | A két utóbbi csak migrációval változik |
+| `login_attempts` | Hibás belépések számlálója a név és a hálózati cím kulcsolt lenyomata szerint | A régi sorok maguktól törlődnek |
 | `role_permissions`, `user_roles`, `user_owners` | Hozzárendelések | A `user_owners` adja a tulajdonosi szűrőt |
 | `items` | Cikkek | Cikkszám és vonalkód tulajdonosonként egyedi |
 | `locations` | Tárhelyek | `owner_id`: aktuális tulajdonos, üres helynél `NULL` |
@@ -171,6 +215,8 @@ A többi `users` hivatkozás (létrehozó, végrehajtó, lezáró) az áttekinth
 | Az átvétel mennyisége és cikke egyezik a készletműveletével | `fk_inbound_receipts_operation`, `fk_inbound_receipts_reversal` |
 | A cikk méretei együtt kitöltöttek vagy együtt üresek | `ck_items_dimensions` |
 | SFTP-csatorna kiszolgálókulccsal, titkosítatlan FTP soha | `ck_interface_channels_host_key`, `ck_interface_channels_transport` |
+| A jelszó lejárata pontosan ideiglenes jelszónál kitöltött | `ck_users_password_expiry` |
+| Lenyomatonként egy belépési számláló | `uq_login_attempts_key` |
 | A naplók nem módosíthatók | Táblaszintű jogok |
 
 ## Mit véd csak a service
@@ -201,6 +247,8 @@ Ezekre teszt kell, mert hibás kód esetén az adatbázis nem jelez:
 21. A kolliazonosító a teljes szállítmányon egyedi; az adatbázis csak avizónként védi.
 22. Lezárt (`CLOSED`) avizóhoz pontosan egy `outbox_messages` sor tartozik, más állapotúhoz egy sem.
 23. Az avizó, a kolli, az átvétel és a kimenő sor állapotátmenetei (`spec-02`, 4. szakasz).
+24. Mindig marad aktív admin; `owner_user` más szerepkörrel nem vonható össze; `owner_user` és `purchaser` mellett van tulajdonos.
+25. A `security_version` nő, amikor a jelszó, a szerepkör, a tulajdonos vagy az állapot változik; a `row_version`, amikor az admin módosít. A felhasználónév kisbetűs, ékezet nélküli.
 
 Az 1. és a 2. pont egyeztető lekérdezései; mindkettőnek üres eredményt kell adnia:
 
@@ -241,6 +289,20 @@ Belépési pont: `App\Domain\Stock\StockServices::create()`; a műveletek a `Sto
 **Átvétel és javítás.** A `receive()` bemenete a kolli, a szkennelt cikkkód, a hely, a darabszám, az állapot és a többlet megerősítése. A tulajdonost a kolliból, az avizált jelleget a tételekből olvassa a szerver. A mozgás hivatkozása `INBOUND_PACKAGE`. A `correctReceipt()` egy tranzakcióban `RECEIPT` +m és `REVERSAL` −n műveletet könyvel; ha a különbség nincs szabadon az átvételi helyen, könyvelés nélkül `RECEIPT_ERROR` leltárkérést ír. Mindkettő a készletművelet tranzakciójában lépteti az átvételt és a tételeket.
 
 **Foglalás jogosultsága.** A `stock.reserve` szándékosan nincs a `permissions` táblában, így szerepkörhöz nem rendelhető: készletet csak az automatikus rendelésfeldolgozás foglalhat.
+
+## Belépés és felhasználókezelés
+
+Belépési pont: `UserServices::create()`, a webé `HttpServices::create()`. A végpontok leírása: `docs/api.md`.
+
+**Belépés.** Három külön lépés: a próbálkozás elszámolása (tranzakció), a jelszó ellenőrzése (tranzakció és zár nélkül), majd a siker vagy a hiba könyvelése (tranzakció). A siker előtt a rendszer a zárolt felhasználósorban újra megnézi, hogy a jelszó és az állapot nem változott-e. Ha a beállított `password_cost` nagyobb a tárolt lenyomaténál, a siker ugyanitt az erősebb lenyomatot is elmenti; a változatszám nem nő, a munkamenetek megmaradnak. Ha a folyamat az ellenőrzés közben megszakad, a próbálkozás hibásnak számít.
+
+**Számláló.** A név és a cím HMAC-SHA-256 lenyomattal szerepel; a kulcs az alkalmazás adatbázis-jelszavából származik, ezért annak cseréje a számlálókat is nullázza, üres jelszóval pedig a webalkalmazás és a `bin/create-admin.php` nem indul. A névnél a hibák száma, a címnél az utolsó 15 perc hibáinak ideje tárolt. IPv6-nál a számlálás egysége az első 64 bit, a naplóban viszont a teljes cím áll. A siker a név sorát törli, a címből viszont csak a saját próbálkozását veszi vissza.
+
+**Munkamenet.** Fájl a `storage/sessions` mappában, `0600` joggal; a neve az azonosító SHA-256 lenyomata. Tartalma: felhasználó, biztonsági változatszám, felület, a belépés és az utolsó tevékenység ideje. A fájl csak az olvasás és az írás pillanatára zárolt. Több webkiszolgálóhoz közös tároló kellene.
+
+**Zárolás.** A sorrend: `users` sorok növekvő `id` szerint, utána `login_attempts` a lenyomat szerint. A felhasználókezelés minden művelete a kérő, a módosított és az összes aktív admin sorát zárolja, ezért ezek egymás után futnak. A kérő állapotát és változatszámát a zárolás után újra ellenőrzi.
+
+**Napló.** `auth.login`, `auth.login_failed`, `auth.lock`, `auth.address_lock`, `auth.logout`, `auth.password_change`, `auth.password_change_failed`, `user.create`, `user.update`, `user.change_status`, `user.issue_password`, `user.unlock`. Sikertelen kísérletnél a `user_id` üres, az `entity_id` a megcélzott fiók; ismeretlen névnél az is üres. Az `auth.address_lock` annál a próbálkozásnál készül, amelyik a cím korlátját betölti, `entity_id` nélkül. A zárolás miatt elutasított kérés nem naplózott.
 
 ## A beérkeztetés műveletei
 

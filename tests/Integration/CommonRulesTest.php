@@ -56,18 +56,21 @@ return static function (Suite $suite): void {
             }
         });
 
-        $suite->integration("AC-03 Elkülönítés, idegen tulajdonos rekordja nem található: {$name}", static function (World $w) use ($method, $prepare): void {
-            $call = $prepare($w);
-            $ownerId = $w->column("SELECT id FROM owners WHERE code = 'T1'")[0];
-            $stranger = $w->actorLimitedTo($w->owner('T2'));
-            $e = $w->refused(Operations::notFoundCode($method), $call->by($stranger));
-            Assert::true($e instanceof NotFoundException, 'A 404-nek megfelelő kivétel az elvárt.');
-            Assert::same([], $e->details);
-            Assert::notContains('T1', $e->getMessage());
+        // A felhasználó nem tulajdonoshoz kötött rekord, ezért ott nincs mit elkülöníteni.
+        if (!in_array($method, Operations::USER_METHODS, true)) {
+            $suite->integration("AC-03 Elkülönítés, idegen tulajdonos rekordja nem található: {$name}", static function (World $w) use ($method, $prepare): void {
+                $call = $prepare($w);
+                $ownerId = $w->column("SELECT id FROM owners WHERE code = 'T1'")[0];
+                $stranger = $w->actorLimitedTo($w->owner('T2'));
+                $e = $w->refused(Operations::notFoundCode($method), $call->by($stranger));
+                Assert::true($e instanceof NotFoundException, 'A 404-nek megfelelő kivétel az elvárt.');
+                Assert::same([], $e->details);
+                Assert::notContains('T1', $e->getMessage());
 
-            // Ellenpróba: ugyanezekkel a jogokkal, de a saját tulajdonosára a művelet sikerül.
-            $w->run($call->by($w->actorLimitedTo($ownerId)));
-        });
+                // Ellenpróba: ugyanezekkel a jogokkal, de a saját tulajdonosára a művelet sikerül.
+                $w->run($call->by($w->actorLimitedTo($ownerId)));
+            });
+        }
 
         $suite->integration("AC-37 Atomicitás, hiba bármely utasítás után: {$name}", static function (World $w) use ($prepare): void {
             $call = $prepare($w);
@@ -91,8 +94,8 @@ return static function (Suite $suite): void {
             Assert::true($failAt > 3, 'Az utasításfigyelő nem látta a művelet utasításait.');
         });
 
-        if (in_array($method, Operations::ITEM_METHODS, true)) {
-            continue; // A cikktörzs műveletei nem kapnak kérésazonosítót.
+        if (in_array($method, [...Operations::ITEM_METHODS, ...Operations::USER_METHODS], true)) {
+            continue; // A cikktörzs és a felhasználókezelés műveletei nem kapnak kérésazonosítót.
         }
 
         $suite->integration("AC-09 Ismételt kérés az eredeti eredményt adja, új könyvelés nélkül: {$name}", static function (World $w) use ($prepare): void {

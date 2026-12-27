@@ -43,6 +43,9 @@ Hibás név, hibás jelszó és inaktív fiók esetén a válasz azonos: „Hib�
 | Egy hálózati címről 15 perc alatt legfeljebb 30 hibás próbálkozás engedett, a nevektől függetlenül | J |
 | A már belépett felhasználó munkamenetét a zárolás nem szakítja meg | J |
 
+- Az 5. hibás próbálkozás válasza még a hibás jelszóé, a zárolás a következőtől látszik. A sikeres belépés a hálózati cím számlálójából csak a saját próbálkozását veszi vissza.
+- A korlát elérése egyszer kerül naplóba, a miatta elutasított további kérések nem.
+- IPv6-címnél az első 64 bit számít egy címnek, különben egy gép tetszőleges számú címről próbálkozhatna.
 - A próbálkozást a rendszer a jelszó ellenőrzése **előtt** számolja el, a siker nullázza. Így sok egyszerre küldött kérés sem kerülheti meg a korlátot **[J]**.
 - Ismeretlen névnél a beírt szöveg nem kerül naplóba, mert tévedésből a jelszó is odakerülhet **[J]**.
 - A hálózati cím a közvetlen kapcsolaté. Továbbított fejlécet a rendszer csak a beállításban felsorolt proxytól fogad el **[J]**.
@@ -76,14 +79,15 @@ Hibás név, hibás jelszó és inaktív fiók esetén a válasz azonos: „Hib�
 **Elfelejtett jelszó [K]:** az admin ideiglenes jelszót ad, amelyet az első belépéskor le kell cserélni.
 
 - Az ideiglenes jelszót a rendszer generálja, és egyszer mutatja meg az adminnak **[J]**. Nem naplózza, és később nem olvasható vissza.
-- 72 óráig érvényes **[J]**. Kiadása megszünteti a fiók zárolását és minden korábbi munkamenetét.
+- 72 óráig érvényes **[J]**. A lejárat a már belépett, de jelszót még nem cserélt felhasználót is kilépteti. Kiadása megszünteti a fiók zárolását és minden korábbi munkamenetét.
 - Lecseréléséig csak a jelszócsere és a kilépés érhető el, közvetlen kéréssel is.
 
 ### 3.5 Felhasználók kezelése
 
 - Az admin megadja a felhasználónevet, a megjelenített nevet, a szerepköröket és a tulajdonosokat; a rendszer ideiglenes jelszót ad.
+- A felhasználónév 3–64 karakter: ékezet nélküli betű, számjegy, pont, kötőjel, aláhúzás **[J]**. Legalább egy szerepkör kötelező.
 - A felhasználónév később nem módosítható, és felhasználó nem törölhető, mert a napló hivatkozik rá **[J]**. A távozó munkatárs `INACTIVE` lesz, és később visszaállítható.
-- Az admin a saját szerepköreit nem módosíthatja, és magát nem inaktiválhatja. Az utolsó aktív admin sem inaktiválható, és a szerepköre sem vehető el **[J]**. Két admin egyidejű műveleténél is marad aktív admin.
+- Az admin a saját szerepköreit nem módosíthatja, magát nem inaktiválhatja, a saját zárolását nem oldhatja fel, és magának nem adhat ideiglenes jelszót. Inaktív felhasználónak nem adható jelszó. Az utolsó aktív admin sem inaktiválható, és a szerepköre sem vehető el **[J]**. Két admin egyidejű műveleténél is marad aktív admin.
 - Két admin egyidejű módosításánál a második figyelmeztetést kap, és nem írja felül az elsőt **[J]**.
 - **Az első admint** parancssori eszköz hozza létre a kiszolgálón: `bin/create-admin.php` **[J]**. Ugyanez ad új ideiglenes jelszót, ha egyetlen admin sem tud belépni. Alapértelmezett jelszó nincs.
 
@@ -128,8 +132,8 @@ A zárolás külön dolog az inaktiválástól: magától megszűnik, és nem é
 
 | Adat | Tartalom | Megkötés |
 |---|---|---|
-| `users` bővítése | ideiglenes-e a jelszó, az ideiglenes jelszó lejárata, biztonsági változatszám, utolsó belépés | A lejárat pontosan akkor kitöltött, ha a jelszó ideiglenes |
-| Belépési számláló (új tábla) | a név vagy a hálózati cím lenyomata, hibák száma, utolsó hiba, zárolás vége | Lenyomatonként egy sor. A régi sorok törölhetők |
+| `users` bővítése | ideiglenes-e a jelszó, az ideiglenes jelszó lejárata, biztonsági változatszám, az adatlap változatszáma, utolsó belépés | A lejárat pontosan akkor kitöltött, ha a jelszó ideiglenes |
+| Belépési számláló (új tábla) | a név vagy a hálózati cím lenyomata, hibák száma, címnél a hibák ideje, utolsó hiba, zárolás vége | Lenyomatonként egy sor. A régi sorok törölhetők |
 | `audit_log` | sikeres és hibás belépés, zárolás, feloldás, kilépés, jelszócsere, felhasználó minden módosítása | Csak bővíthető **[K]**. Jelszó vagy lenyomata soha nem kerül bele |
 | Jogosultság | `user.manage`, az `admin` szerepkörhöz | Migrációval |
 

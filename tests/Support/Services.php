@@ -10,16 +10,20 @@ use App\Domain\Inbound\ReceivingService;
 use App\Domain\Item\ItemService;
 use App\Domain\Stock\StockMovementService;
 use App\Domain\Stock\StockServices;
+use App\Domain\User\UserService;
+use App\Domain\User\UserServices;
 use LogicException;
 use PDO;
 
 /** A tesztelt szolgáltatások egy kapcsolaton; a művelet neve egyértelműen megadja, melyik szolgáltatásé. */
 final readonly class Services
 {
-    /** Az első nem kap kérésazonosítót, a többi igen. */
+    /** Kérésazonosítót a WITHOUT_REQUEST_ID szolgáltatásai nem kapnak, a többi igen. */
     public const array CLASSES = [
         ItemService::class, StockMovementService::class, ReceivingService::class, NoticeService::class,
+        UserService::class,
     ];
+    private const array WITHOUT_REQUEST_ID = [ItemService::class, UserService::class];
 
     public FakeModules $modules;
     public InboundServices $inbound;
@@ -36,6 +40,10 @@ final readonly class Services
             StockMovementService::class => $stock->movements,
             ReceivingService::class => $this->inbound->receiving,
             NoticeService::class => $this->inbound->notices,
+            UserService::class => UserServices::create($pdo, array_replace_recursive(
+                Environment::config(),
+                ['security' => ['password_cost' => 4]],
+            ))->users,
         ];
     }
 
@@ -46,7 +54,7 @@ final readonly class Services
 
     public static function takesRequestId(string $method): bool
     {
-        return self::classOf($method) !== ItemService::class;
+        return !in_array(self::classOf($method), self::WITHOUT_REQUEST_ID, true);
     }
 
     /** @return class-string */

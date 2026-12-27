@@ -9,8 +9,8 @@ declare(strict_types=1);
 
 use App\Core\Migrator;
 use App\Domain\Shared\DomainException;
+use Tests\Support\DatabaseCall;
 use Tests\Support\Environment;
-use Tests\Support\ImportCall;
 use Tests\Support\InjectedFault;
 use Tests\Support\Outcome;
 use Tests\Support\Services;
@@ -55,7 +55,7 @@ try {
     if ($migrations !== null) {
         $result = (new Migrator($pdo, $migrations))->migrate(static function (): void {
         });
-    } elseif ($job['call'] instanceof ImportCall) {
+    } elseif ($job['call'] instanceof DatabaseCall) {
         $result = $job['call']->run($pdo);
     } else {
         $result = $job['call']->run(new Services($pdo));

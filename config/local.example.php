@@ -18,6 +18,8 @@ return [
             'password' => 'IDE_A_MIGRACIOS_JELSZO',
         ],
     ],
+    // Csak akkor kell, ha a webkiszolgáló előtt fordított proxy áll: a proxy IP-címe.
+    // 'security' => ['trusted_proxies' => ['192.0.2.10']],
     'interface' => [
         // Csak LOCAL típusú csatornához kell.
         'local_root' => '',

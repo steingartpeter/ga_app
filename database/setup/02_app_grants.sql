@@ -7,7 +7,13 @@
 
 -- Törzsadat: nincs DELETE, a rekord inaktiválódik.
 GRANT SELECT, INSERT, UPDATE ON ga_app.owners TO 'ga_app_app'@'localhost';
-GRANT SELECT, INSERT, UPDATE ON ga_app.users TO 'ga_app_app'@'localhost';
+-- A felhasználónév, az azonosító és a felvétel ideje nem írható át. A REVOKE a korábbi, bővebb jogot vonja vissza. Az
+-- oszlopszintű UPDATE a SELECT … FOR UPDATE zároláshoz is elég. A users új oszlopával a listát is bővíteni kell.
+REVOKE IF EXISTS UPDATE ON ga_app.users FROM 'ga_app_app'@'localhost';
+GRANT SELECT, INSERT,
+    UPDATE (display_name, password_hash, password_is_temporary, password_expires_at, status, security_version,
+            row_version, last_login_at)
+    ON ga_app.users TO 'ga_app_app'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON ga_app.items TO 'ga_app_app'@'localhost';
 GRANT SELECT, INSERT, UPDATE ON ga_app.locations TO 'ga_app_app'@'localhost';
 
@@ -17,6 +23,9 @@ GRANT SELECT ON ga_app.permissions TO 'ga_app_app'@'localhost';
 GRANT SELECT ON ga_app.role_permissions TO 'ga_app_app'@'localhost';
 GRANT SELECT, INSERT, DELETE ON ga_app.user_roles TO 'ga_app_app'@'localhost';
 GRANT SELECT, INSERT, DELETE ON ga_app.user_owners TO 'ga_app_app'@'localhost';
+
+-- Belépési számláló: siker és feloldás után a sor törlődik, a régi sorok takaríthatók.
+GRANT SELECT, INSERT, UPDATE, DELETE ON ga_app.login_attempts TO 'ga_app_app'@'localhost';
 
 -- Készlet és összerendelés: a nullás készletsor és a felbontott összerendelés törlődik.
 GRANT SELECT, INSERT, UPDATE, DELETE ON ga_app.stock TO 'ga_app_app'@'localhost';

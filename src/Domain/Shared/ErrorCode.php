@@ -78,6 +78,29 @@ enum ErrorCode: string
     case UnknownGoodsNotFound = 'UNKNOWN_GOODS_NOT_FOUND';
     case UnknownGoodsOpen = 'UNKNOWN_GOODS_OPEN';
     case UnknownGoodsClosed = 'UNKNOWN_GOODS_CLOSED';
+    case NotFound = 'NOT_FOUND';
+    case MethodNotAllowed = 'METHOD_NOT_ALLOWED';
+    case PayloadTooLarge = 'PAYLOAD_TOO_LARGE';
+    case UnsupportedMediaType = 'UNSUPPORTED_MEDIA_TYPE';
+    case InternalError = 'INTERNAL_ERROR';
+    case CsrfInvalid = 'CSRF_INVALID';
+
+    case Unauthenticated = 'UNAUTHENTICATED';
+    case LoginFailed = 'LOGIN_FAILED';
+    case LoginLocked = 'LOGIN_LOCKED';
+    case PasswordChangeRequired = 'PASSWORD_CHANGE_REQUIRED';
+    case PasswordIncorrect = 'PASSWORD_INCORRECT';
+    case PasswordNotAllowed = 'PASSWORD_NOT_ALLOWED';
+
+    case UserNotFound = 'USER_NOT_FOUND';
+    case UsernameExists = 'USERNAME_EXISTS';
+    case UserStatusNotAllowed = 'USER_STATUS_NOT_ALLOWED';
+    case UserRolesNotAllowed = 'USER_ROLES_NOT_ALLOWED';
+    case UserNeedsOwner = 'USER_NEEDS_OWNER';
+    case OwnAccount = 'OWN_ACCOUNT';
+    case LastAdmin = 'LAST_ADMIN';
+    case AdminExists = 'ADMIN_EXISTS';
+
     case MessageNotFound = 'MESSAGE_NOT_FOUND';
     case MessageStatusNotAllowed = 'MESSAGE_STATUS_NOT_ALLOWED';
 }

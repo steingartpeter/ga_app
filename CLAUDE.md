@@ -127,6 +127,7 @@ Az első fejlesztési lépésben készülnek el; addig csak a szintaxis-ellenőr
 php -l <fájl>                      # szintaxis-ellenőrzés
 php -S localhost:8000 -t public    # fejlesztői szerver
 php bin/migrate.php                # migrációk
+php bin/create-admin.php           # az első admin létrehozása
 php tests/run.php [szűrő]          # tesztek (külön tesztadatbázison)
 ```
 

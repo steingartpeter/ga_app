@@ -28,6 +28,7 @@ enum Permission: string
     case InboundResolve = 'inbound.resolve';
     case InboundViewValue = 'inbound.view_value';
     case InterfaceManage = 'interface.manage';
+    case UserManage = 'user.manage';
 
     /*
      * Szándékosan nincs a permissions táblában, így szerepkörhöz sem rendelhető: készletet csak az

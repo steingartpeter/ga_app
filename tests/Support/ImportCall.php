@@ -8,7 +8,7 @@ use App\Domain\Inbound\InboundServices;
 use PDO;
 
 /** Egy letöltött fájl feldolgozása adatként, külön folyamatban futtatáshoz; az eredménye a fájl állapota. */
-final readonly class ImportCall
+final readonly class ImportCall implements DatabaseCall
 {
     public function __construct(private string $root, private int $fileId)
     {

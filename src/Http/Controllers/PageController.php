@@ -1,0 +1,79 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Controllers;
+
+use App\Core\Csrf;
+use App\Core\Response;
+use App\Core\SessionManager;
+use App\Core\Surface;
+use App\Core\View;
+use App\Domain\User\UserOverview;
+use App\Http\Context;
+use App\Http\ReturnPath;
+
+/** HTML-oldalak. A képernyők a views mappában készülnek; adatot a JSON-végpontok módosítanak. */
+final readonly class PageController
+{
+    public function __construct(
+        private View $view,
+        private UserOverview $overview,
+        private ReturnPath $returnPath,
+    ) {
+    }
+
+    /** A belépéshez is kell CSRF-token, ezért a süti nélküli látogató itt kap véletlen azonosítót. */
+    public function login(Context $context, Surface $surface): Response
+    {
+        $id = $context->cookieId ?? SessionManager::newId();
+        $html = $this->view->page("{$surface->value}/login", 'Belépés', [
+            'returnTo' => $this->returnTo($context),
+        ], Csrf::token($id));
+
+        return Response::html($html)->with($context->cookieId === null ? SessionManager::cookie($id) : []);
+    }
+
+    public function password(Context $context, Surface $surface): Response
+    {
+        return $this->show($context, "{$surface->value}/password", 'Jelszócsere', [
+            'returnTo' => $this->returnTo($context),
+            'isTemporary' => $context->user()->user->hasTemporaryPassword(),
+        ]);
+    }
+
+    public function home(Context $context, Surface $surface): Response
+    {
+        return $this->show($context, "{$surface->value}/home", 'Kezdőlap');
+    }
+
+    public function users(Context $context): Response
+    {
+        return $this->show($context, 'desktop/users', 'Felhasználók', [
+            'list' => UserController::listFrom($this->overview, $context->user()->actor, $context->request),
+        ]);
+    }
+
+    public function user(Context $context): Response
+    {
+        return $this->show($context, 'desktop/user', 'Felhasználó', [
+            'account' => $this->overview->user($context->user()->actor, $context->parameters['id']),
+        ]);
+    }
+
+    /** @param array<string, mixed> $data */
+    private function show(Context $context, string $template, string $title, array $data = []): Response
+    {
+        return Response::html($this->view->page(
+            $template,
+            $title,
+            $data + ['currentUser' => $context->user()],
+            $context->csrfToken(),
+        ));
+    }
+
+    private function returnTo(Context $context): ?string
+    {
+        return $this->returnPath->accepted($context->request->queryString('return'));
+    }
+}

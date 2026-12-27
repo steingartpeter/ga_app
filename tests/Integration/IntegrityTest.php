@@ -226,8 +226,20 @@ return static function (Suite $suite): void {
         }
     });
 
+    $suite->integration('A felhasználónév és a felhasználó az alkalmazás felhasználójával nem írható át és nem törölhető', static function (World $w): void {
+        foreach (['UPDATE users SET username = username WHERE 1 = 0' => 1143, 'DELETE FROM users WHERE 1 = 0' => 1142] as $sql => $code) {
+            try {
+                $w->environment->app->exec($sql);
+            } catch (PDOException $e) {
+                Assert::same($code, $e->errorInfo[1], $e->getMessage());
+                continue;
+            }
+            throw new SkipTest('A tesztkapcsolat felhasználójának teljes joga van; korlátozott felhasználóval kell futtatni.');
+        }
+    });
+
     foreach ([
-        'AC-03, AC-18 HTTP 404 és 403 válasz, CSRF-token' => 'Még nincs HTTP-réteg; a kivétel típusát a service-tesztek ellenőrzik.',
+        'AC-03, AC-18 HTTP 404 és 403 válasz, CSRF-token' => 'Még nincs készletet érintő HTTP-végpont; a kivétel típusát a service-tesztek, a 403, 404 és CSRF választ a HttpTest ellenőrzi.',
         'AC-04 Nyitott feladat célhelyének inaktiválása, tárhelykezelés' => 'Nincs tárhelykezelő szolgáltatás, és ezt az adatbázis sem tiltja.',
         'AC-11, AC-15, AC-35 Szedés indításának tiltása, megkezdett szedés befejezése' => 'Nincs komissiózási modul.',
         'AC-11, AC-15 Leltár indításának tiltása' => 'Nincs leltármodul.',

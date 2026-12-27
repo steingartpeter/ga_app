@@ -39,6 +39,8 @@ final class World
 
     private ?Inbox $inbox = null;
 
+    private ?WebApp $web = null;
+
     public function __construct(public readonly Environment $environment)
     {
         $this->services = new Services($environment->app);
@@ -475,7 +477,7 @@ final class World
     // ---------------------------------------------------------------- Párhuzamos folyamatok
 
     /** @param string|null $pauseAfter az első olyan utasítás után megáll, amely ezt a szövegrészt tartalmazza */
-    public function worker(Call|ImportCall $call, ?string $pauseAfter = null, bool $failAfterPause = false): Worker
+    public function worker(Call|DatabaseCall $call, ?string $pauseAfter = null, bool $failAfterPause = false): Worker
     {
         return $this->workers[] = Worker::start(
             ['call' => $call, 'pauseAfter' => $pauseAfter, 'fail' => $failAfterPause],
@@ -489,15 +491,15 @@ final class World
      * @return array{Outcome, Outcome}
      */
     public function race(
-        Call|ImportCall $first,
-        Call|ImportCall $second,
+        Call|DatabaseCall $first,
+        Call|DatabaseCall $second,
         string $pauseAfter = '',
         bool $firstFails = false,
     ): array {
         // Alapesetben a művelet utolsó utasítása után, közvetlenül a véglegesítés előtt áll meg.
         $pauseAfter = $pauseAfter !== '' ? $pauseAfter
             : ($first instanceof ImportCall ? 'INSERT INTO inbound_lines'
-            : ($first->requestId === null ? 'INSERT INTO audit_log' : 'UPDATE processed_requests'));
+            : (!$first instanceof Call || $first->requestId === null ? 'INSERT INTO audit_log' : 'UPDATE processed_requests'));
         $winner = $this->worker($first, $pauseAfter, $firstFails);
         $winner->go();
         $winner->waitUntilPaused();
@@ -521,11 +523,18 @@ final class World
         return $this->inbox ??= new Inbox($this);
     }
 
+    /** A webalkalmazás kiszolgáló nélkül, léptethető órával és saját ideiglenes tárolóval. */
+    public function web(): WebApp
+    {
+        return $this->web ??= new WebApp($this);
+    }
+
     /** A külön folyamatok leállítása és az ideiglenes mappák törlése. */
     public function close(): void
     {
         $this->stopWorkers();
         $this->inbox?->remove();
+        $this->web?->remove();
     }
 
     public function stopWorkers(): void

@@ -18,7 +18,7 @@ final readonly class Environment
         'inbound_shipments', 'inbound_file_errors', 'inbound_files', 'interface_remote_files',
         'interface_channel_owners', 'interface_channels', 'transfer_tasks', 'no_fit_reports',
         'stock_movements', 'stock_operations', 'processed_requests', 'stock', 'location_assignments', 'locations', 'items', 'user_owners', 'user_roles',
-        'users', 'owners',
+        'users', 'owners', 'login_attempts',
     ];
 
     private function __construct(

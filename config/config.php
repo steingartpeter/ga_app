@@ -29,8 +29,16 @@ $config = [
             'password' => '',
         ],
     ],
-    // Letöltött és kimenő fájlok, naplók.
+    // Letöltött és kimenő fájlok, naplók, munkamenetek.
     'storage_root' => __DIR__ . '/../storage',
+    'security' => [
+        // A password_hash költsége; csak a tesztek csökkentik. Emelés után a fiók lenyomata a következő sikeres belépéskor
+        // erősödik meg. Addig a hibás jelszó válaszideje rövidebb, mint az ismeretlen névé, vagyis elárulhatja, hogy a
+        // fiók létezik; a rég nem használt fiókoknak ezért érdemes új ideiglenes jelszót adni. Inaktív fióknál az eltérés megmarad.
+        'password_cost' => 12,
+        // Fordított proxyk IP-címei. Az X-Forwarded-For fejléc csak ezektől számít, mástól a rendszer figyelmen kívül hagyja.
+        'trusted_proxies' => [],
+    ],
     'interface' => [
         // A LOCAL típusú csatornák gyökérmappája; a csatorna mappája ehhez képest értendő, és nem léphet ki belőle.
         'local_root' => '',

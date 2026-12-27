@@ -17,6 +17,8 @@ final readonly class Actor
         public int $userId,
         private array $permissions,
         private array $ownerIds = [],
+        /** A jogok kiolvasásakor érvényes users.security_version; NULL a munkameneten kívül létrejött példánynál. */
+        public ?int $securityVersion = null,
     ) {
     }
 

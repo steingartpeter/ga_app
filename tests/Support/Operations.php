@@ -26,6 +26,11 @@ final class Operations
     public const array ITEM_METHODS = ['create', 'changeStatus', 'recordDimensions'];
     private const array ITEM_ROLES = ['admin', 'purchasing_manager', 'purchaser'];
 
+    /** Felhasználókezelés: tulajdonoshoz nem kötött, és kérésazonosítót nem kap. */
+    public const array USER_METHODS = [
+        'createUser', 'updateUser', 'deactivateUser', 'reactivateUser', 'issueTemporaryPassword', 'unlockUser',
+    ];
+
     /** @return array<string, array{method: string, roles: list<string>, prepare: callable(World): Call}> */
     public static function all(): array
     {
@@ -88,7 +93,37 @@ final class Operations
             )->shipmentId;
         };
 
+        /** Egy raktári dolgozó fiókja, amelyet a művelet módosít. */
+        $account = static function (World $w, string $status = 'ACTIVE'): int {
+            $userId = $w->userId();
+            $w->sql('INSERT INTO user_roles SELECT ?, id FROM roles WHERE code = ?', [$userId, self::WORKER]);
+            $w->sql('UPDATE users SET status = ? WHERE id = ?', [$status, $userId]);
+
+            return $userId;
+        };
+        $users = static fn (string $method, callable $arguments, string $status = 'ACTIVE'): array => self::entry(
+            $method,
+            ['admin'],
+            static fn (World $w): Call => $w->call('admin', $method, ...$arguments($w, $account($w, $status))),
+        );
+
         return [
+            'felhasználó felvétele' => $users(
+                'createUser',
+                static fn (World $w, int $id): array => ['uj.kollega', 'Új Kolléga', ['purchaser'], [$w->owner('T1')]],
+            ),
+            'felhasználó módosítása' => $users(
+                'updateUser',
+                static fn (World $w, int $id): array => [$id, 1, 'Új Név', ['purchaser', 'auditor'], [$w->owner('T1')]],
+            ),
+            'felhasználó inaktiválása' => $users('deactivateUser', static fn (World $w, int $id): array => [$id, 1]),
+            'felhasználó visszaállítása' => $users(
+                'reactivateUser',
+                static fn (World $w, int $id): array => [$id, 1],
+                'INACTIVE',
+            ),
+            'ideiglenes jelszó' => $users('issueTemporaryPassword', static fn (World $w, int $id): array => [$id, 1]),
+            'belépési zárolás feloldása' => $users('unlockUser', static fn (World $w, int $id): array => [$id]),
             'kolli átvétele' => self::entry('arrivePackage', self::DOCK_ROLES, static function (World $w) use ($announced): Call {
                 $packageId = $announced($w);
 

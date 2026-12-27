@@ -1,0 +1,157 @@
+# HTTP-végpontok
+
+Szerződés a háttér és a felület között. Az üzleti szabályok forrása a `docs/spec-03-bejelentkezes.md`; az útvonalak a `src/Http/Routes.php` fájlban vannak, mindegyik a hozzáférési szabályával.
+
+## Közös szabályok
+
+**Formátum.** Az `/api/` kezdetű címek JSON-t adnak, minden más HTML-oldalt. A kérés törzse JSON (`Content-Type: application/json`), legfeljebb 64 KB. Siker: `{"data": …}`. Hiba: `{"error": {"code": "…", "message": "…", "details": {…}}}`; a `message` magyar és megjeleníthető, a `details` elhagyható. Időpont: UTC, `2026-12-27T08:15:00Z` alakban; a felület `Europe/Budapest` szerint jeleníti meg. Megjelenítés csak `textContent`-tel, sablonban `e()`-vel.
+
+**Munkamenet.** A `__Host-ga_session` sütit a böngésző kezeli, JavaScriptből nem olvasható. HTTPS kell.
+
+**CSRF.** Minden nem GET kéréshez `X-CSRF-Token` fejléc kell, a belépéshez is. A token forrása:
+
+1. oldal betöltésekor a `<meta name="csrf-token">` elem;
+2. a belépés és a jelszócsere válaszának `csrf_token` mezője, mert ilyenkor a token cserélődik. A régit azonnal le kell váltani vele.
+
+**Lejárat.** Tétlenség után (iroda 30, mobil 60 perc), a belépés után 12 órával, vagy ha az admin a felhasználót módosította, a válasz 401 `UNAUTHENTICATED`. Teendő:
+
+- irodai felület: átlépés a `/login?return=<az oldal útvonala>` címre;
+- mobil felület: a képernyő elhagyása nélkül jelszó kérése, `POST /api/login` a meglévő tokennel (az a lejárat után is érvényes), a válasz új tokenjének átvétele, majd a függő kérés megismétlése. Ha közben a süti is elveszett, a válasz 403 `CSRF_INVALID`; ekkor a belépőoldal betöltése ad új sütit és tokent.
+
+**Háttérfrissítés.** Az időzítővel induló automatikus lekérdezés `X-Background-Refresh: 1` fejlécet küldjön: így nem számít tevékenységnek, és nem tartja életben a munkamenetet.
+
+**Ismétlés.** A készletmozgások és a beérkeztetés későbbi végpontjai `request_id` (UUID) mezőt kapnak. Ezt a felület a művelet indításakor egyszer állítja elő, és hálózati hiba, 401 vagy 503 után változatlan tartalommal, ugyanazzal az azonosítóval küldi újra; így nem könyvelődik kétszer. A lenti végpontoknak nincs `request_id`-ja, helyette:
+
+- a módosítás `version` mezője miatt a már végrehajtott kérés ismétlése 409 `CONCURRENT_CHANGE`; az adatlap újratöltése megmutatja az eredményt;
+- a felvétel ismétlése 409 `USERNAME_EXISTS`;
+- ha az ideiglenes jelszót tartalmazó válasz elveszett, az adatlapról új jelszót kell kérni;
+- a feloldás szabadon ismételhető.
+
+### Bármely végpont hibái
+
+| HTTP | Kód | Jelentés |
+|---|---|---|
+| 401 | `UNAUTHENTICATED` | Nincs vagy lejárt a munkamenet |
+| 403 | `CSRF_INVALID` | Hiányzó vagy hibás token |
+| 403 | `PASSWORD_CHANGE_REQUIRED` | Előbb az ideiglenes jelszót kell lecserélni; a jelszócsere oldalára kell lépni |
+| 403 | `FORBIDDEN` | Nincs jogosultság |
+| 404 | `NOT_FOUND` | Nincs ilyen cím |
+| 405 | `METHOD_NOT_ALLOWED` | Más HTTP-mód kell, az `Allow` fejléc szerint |
+| 413, 415 | `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` | Túl nagy vagy nem JSON törzs |
+| 422 | `INVALID_INPUT` | Hibás mező; a `details.field` megnevezheti |
+| 500 | `INTERNAL_ERROR` | Váratlan hiba; a `details.error_id` alapján kereshető a naplóban |
+| 503 | `BUSY_TRY_AGAIN` | Zárolási ütközés, semmi nem változott; ismételhető |
+
+Oldalaknál a 401 átirányítás a belépőoldalra, a `PASSWORD_CHANGE_REQUIRED` a jelszócseréhez (303), a többi hibaoldal.
+
+## Oldalak
+
+| Cím | Hozzáférés | Sablon |
+|---|---|---|
+| `GET /login`, `GET /m/login` | Nyilvános | `desktop/login`, `mobile/login` |
+| `GET /password`, `GET /m/password` | Bejelentkezve, ideiglenes jelszóval is | `desktop/password`, `mobile/password` |
+| `GET /`, `GET /m` | Bejelentkezve | `desktop/home`, `mobile/home` |
+| `GET /users` | `user.manage` | `desktop/users` |
+| `GET /users/{id}` | `user.manage` | `desktop/user` |
+
+A `views/layout.php` a közös keret, a `views/error.php` a hibaoldal; a mostani sablonok helykitöltők. A sablonok változói:
+
+- belépés: `$returnTo` (ellenőrzött belső cím vagy `NULL`);
+- jelszócsere: `$returnTo`, `$isTemporary`, `$currentUser`;
+- kezdőlap: `$currentUser`; menüponthoz `$currentUser->actor->can(Permission::…)`;
+- lista: `$list` (mint `GET /api/users`, ugyanazokkal a lekérdezési paraméterekkel), adatlap: `$account` (mint `GET /api/users/{id}`).
+
+A `return` paraméter csak az alkalmazás létező, belépést igénylő oldala lehet, lekérdezési rész nélkül; bármi másnál a kezdőlap a cél.
+
+## Belépés és saját fiók
+
+### `POST /api/login`
+
+Hozzáférés: nyilvános, CSRF-tokennel.
+
+```json
+{"username": "anna", "password": "…", "surface": "desktop", "return_to": "/users"}
+```
+
+A `surface` értéke `desktop` vagy `mobile`, a használt belépőoldal szerint; ez adja a tétlenségi időt. A `return_to` elhagyható.
+
+```json
+{"data": {"redirect": "/users", "password_change_required": false, "csrf_token": "…"}}
+```
+
+A felület a `redirect` címre lép. Ideiglenes jelszónál ez a jelszócsere oldala, a kért céllal a `return` paraméterében.
+
+| HTTP | Kód | Jelentés |
+|---|---|---|
+| 401 | `LOGIN_FAILED` | Hibás név vagy jelszó, inaktív fiók, lejárt ideiglenes jelszó; szándékosan nem különböztethető meg |
+| 429 | `LOGIN_LOCKED` | Túl sok hibás próbálkozás; `details.retry_after_seconds` és `Retry-After` fejléc |
+
+### `POST /api/logout`
+
+Hozzáférés: bejelentkezve, ideiglenes jelszóval is. Törzs: `{}`. Válasz: `{"data": {"redirect": "/login"}}`, mobilon `/m/login`.
+
+### `POST /api/password`
+
+Hozzáférés: bejelentkezve, ideiglenes jelszóval is.
+
+```json
+{"current_password": "…", "new_password": "…", "return_to": "/users"}
+```
+
+Válasz: `{"data": {"redirect": "/users", "csrf_token": "…"}}`. Az aktuális eszköz bejelentkezve marad, a felhasználó többi munkamenete megszűnik.
+
+| HTTP | Kód | Jelentés |
+|---|---|---|
+| 422 | `PASSWORD_NOT_ALLOWED` | Az új jelszó nem felel meg; az ok a `message` mezőben. Próbálkozásnak nem számít |
+| 422 | `PASSWORD_INCORRECT` | Hibás jelenlegi jelszó; hibás próbálkozásnak számít |
+| 429 | `LOGIN_LOCKED` | Mint a belépésnél; a munkamenet megmarad |
+
+### `GET /api/session`
+
+Hozzáférés: bejelentkezve.
+
+```json
+{"data": {"user": {"id": 1, "username": "anna", "display_name": "Minta Anna"}, "surface": "desktop",
+          "permissions": ["user.manage"], "csrf_token": "…"}}
+```
+
+A `permissions` csak a megjelenítéshez való; a jogot a kiszolgáló minden kérésnél ellenőrzi.
+
+## Felhasználók
+
+Mindegyikhez `user.manage` kell. A felhasználó adatlapja (`user`):
+
+```json
+{"id": 7, "username": "bela", "display_name": "Minta Béla", "status": "ACTIVE", "roles": ["purchaser"],
+ "temporary_password_expires_at": null, "locked_until": null, "last_login_at": "2026-12-27T08:15:00Z",
+ "owner_ids": [3], "version": 2}
+```
+
+A `temporary_password_expires_at` csak ideiglenes jelszónál, a `locked_until` csak belépési zárolás alatt kitöltött.
+
+| Végpont | Törzs | Válasz |
+|---|---|---|
+| `GET /api/users` | Lekérdezés: `status` (`ACTIVE`, `INACTIVE`), `q` (név részlete), `page` (1), `size` (50, legfeljebb 200) | `{"users": […], "page": 1, "size": 50, "total": 12}`; a sorokban nincs `owner_ids` és `version` |
+| `GET /api/users/options` | – | `{"roles": [{"code", "name"}], "owners": [{"id", "code", "name", "status"}]}` az űrlaphoz |
+| `GET /api/users/{id}` | – | adatlap |
+| `POST /api/users` | `username`, `display_name`, `roles`, `owner_ids` | 201, kiadott jelszó |
+| `PUT /api/users/{id}` | `version`, `display_name`, `roles`, `owner_ids`; mindig a teljes tartalom | adatlap |
+| `POST /api/users/{id}/deactivate` | `version` | adatlap |
+| `POST /api/users/{id}/reactivate` | `version` | adatlap |
+| `POST /api/users/{id}/temporary-password` | `version` | kiadott jelszó |
+| `POST /api/users/{id}/unlock` | `{}` | adatlap |
+
+A kiadott jelszó válasza: `{"user": {…}, "temporary_password": "abcd-efgh-jkmn-pqrs", "expires_at": "…"}`. A jelszó csak ebben a válaszban szerepel; a felület ne tárolja, és az ablak bezárása után ne mutassa újra.
+
+A `version` az adatlappal kapott érték; a módosítás válasza már az újat tartalmazza. A felhasználónév 3–64 karakter: ékezet nélküli betű, számjegy, pont, kötőjel, aláhúzás; kisbetűssé alakul, és később nem módosítható. A szerepkörök, a tulajdonosok és az állapot változása a felhasználót minden eszközén kilépteti; a megjelenített névé nem.
+
+| HTTP | Kód | Jelentés |
+|---|---|---|
+| 404 | `USER_NOT_FOUND` | Nincs ilyen felhasználó |
+| 409 | `CONCURRENT_CHANGE` | Közben más módosította; az adatlapot újra kell tölteni |
+| 409 | `USERNAME_EXISTS` | Foglalt felhasználónév |
+| 409 | `USER_STATUS_NOT_ALLOWED` | Már ebben az állapotban van, vagy inaktívnak kérnek jelszót |
+| 409 | `OWN_ACCOUNT` | A saját fiókján ezt nem teheti meg: szerepkör, inaktiválás, ideiglenes jelszó, feloldás |
+| 409 | `LAST_ADMIN` | Ő az utolsó aktív admin |
+| 422 | `USER_ROLES_NOT_ALLOWED` | Nincs szerepkör, vagy a tulajdonosi felhasználó mással együtt szerepel |
+| 422 | `USER_NEEDS_OWNER` | A tulajdonosi felhasználóhoz vagy a beszerzőhöz nincs tulajdonos |
