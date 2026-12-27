@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Domain\Inbound;
 
+use App\Domain\Item\ItemRepository;
 use App\Domain\Shared\ErrorCode;
+use App\Domain\Shared\Input;
 use App\Domain\Shared\NotFoundException;
 use App\Domain\Shared\Page;
+use App\Domain\Stock\PackageItemFinder;
 use App\Domain\User\Actor;
 use App\Domain\User\Permission;
 
@@ -17,30 +20,58 @@ use App\Domain\User\Permission;
  */
 final readonly class InboundOverview
 {
-    public function __construct(private InboundQueryRepository $queries, private CountPendingParts $countPending)
+    public function __construct(
+        private InboundQueryRepository $queries,
+        private CountPendingParts $countPending,
+        private ItemRepository $items,
+        private PackageItemFinder $packageItems,
+    ) {
+    }
+
+    /** Szállítmányok az avizóikkal, egyetlen állapotra szűrve. @return list<array<string, mixed>> */
+    public function shipments(Actor $actor, ?NoticeStatus $status = null, Page $page = new Page()): array
     {
+        return $this->shipmentRows(self::owners($actor), $status === null ? [] : [$status], null, $page);
     }
 
     /**
-     * Szállítmányok az avizóikkal. Az állapotszűrő a látható avizókra vonatkozik.
+     * Egy lap a szállítmányok listájából, a szűrésnek megfelelők számával. Az állapotszűrő a látható avizókra vonatkozik;
+     * a szállítmány ilyenkor is minden látható avizójával szerepel.
      *
-     * @return list<array<string, mixed>>
+     * @param list<NoticeStatus> $statuses üres: mindegyik
+     * @param string|null $search a szállítmányazonosító vagy a rendszám részlete
+     * @return array{shipments: list<array<string, mixed>>, page: int, size: int, total: int}
      */
-    public function shipments(Actor $actor, ?NoticeStatus $status = null, Page $page = new Page()): array
+    public function shipmentPage(
+        Actor $actor,
+        array $statuses = [],
+        ?string $search = null,
+        Page $page = new Page(),
+    ): array {
+        $owners = self::owners($actor);
+
+        return [
+            'shipments' => $this->shipmentRows($owners, $statuses, $search, $page),
+            'page' => $page->number,
+            'size' => $page->size,
+            'total' => $this->queries->countShipments($owners, $statuses, $search),
+        ];
+    }
+
+    /** Egy szállítmány a látható avizóival és kollijaival. @return array<string, mixed> */
+    public function shipment(Actor $actor, int $shipmentId): array
     {
         $owners = self::owners($actor);
-        $shipments = $this->queries->shipments($owners, $status, $page);
-        $notices = [];
-        foreach ($this->queries->noticesOf($owners, array_column($shipments, 'id')) as $notice) {
-            $notices[$notice['shipment_id']][] = $notice;
-        }
+        $shipment = $this->queries->shipment($owners, $shipmentId) ?? throw NoticeLocks::shipmentNotFound();
 
-        return array_map(
-            static fn (array $shipment): array => $shipment + [
-                'notices' => self::withoutHiddenText($owners, 'closing_note', ...$notices[$shipment['id']]),
-            ],
-            $shipments,
-        );
+        return $shipment + [
+            'notices' => self::withoutHiddenText(
+                $owners,
+                'closing_note',
+                ...$this->queries->noticesOf($owners, [$shipmentId]),
+            ),
+            'packages' => $this->queries->packagesOfShipment($owners, $shipmentId),
+        ];
     }
 
     /** Egy avizó a kollijaival és azok haladásával. @return array<string, mixed> */
@@ -72,6 +103,28 @@ final readonly class InboundOverview
         $lines = $this->withoutCountPending($this->queries->lines($owners, $packageId));
 
         return $package + ['items' => self::byItem($lines), 'lines' => self::withoutHiddenValue($actor, $lines)];
+    }
+
+    /**
+     * A beolvasott cikk a kolliban, a tételei összesítve. A kódot a készletre vétel szabálya oldja fel, és a hibái is
+     * azonosak; ismert, de a kolliban nem szereplő cikknél a hiba a cikket is megnevezi.
+     *
+     * @return array<string, mixed>
+     */
+    public function packageItem(Actor $actor, int $packageId, string $code): array
+    {
+        $owners = self::owners($actor);
+        $package = $this->visiblePackage($owners, $packageId);
+        $itemId = $this->packageItems->itemId($package['owner_id'], $packageId, Input::text($code, 'Cikk'));
+        $lines = $this->queries->lines($owners, $packageId, $itemId);
+        if ($lines === []) {
+            $item = $this->items->find($itemId);
+            throw PackageItemFinder::notOnNotice(
+                ['known_item' => true, 'item_number' => $item?->itemNumber, 'item_name' => $item?->name],
+            );
+        }
+
+        return self::byItem($this->withoutCountPending($lines))[0];
     }
 
     /** A kolli könyvelt átvételei, a javításuk kiválasztásához. @return list<array<string, mixed>> */
@@ -138,6 +191,27 @@ final readonly class InboundOverview
         $actor->requireAny(Permission::StockView, Permission::StockViewAll);
 
         return $actor->visibleOwnerIds();
+    }
+
+    /**
+     * @param list<int>|null $owners
+     * @param list<NoticeStatus> $statuses
+     * @return list<array<string, mixed>>
+     */
+    private function shipmentRows(?array $owners, array $statuses, ?string $search, Page $page): array
+    {
+        $shipments = $this->queries->shipments($owners, $statuses, $search, $page);
+        $notices = [];
+        foreach ($this->queries->noticesOf($owners, array_column($shipments, 'id')) as $notice) {
+            $notices[$notice['shipment_id']][] = $notice;
+        }
+
+        return array_map(
+            static fn (array $shipment): array => $shipment + [
+                'notices' => self::withoutHiddenText($owners, 'closing_note', ...$notices[$shipment['id']]),
+            ],
+            $shipments,
+        );
     }
 
     /** @param list<int>|null $owners @return array<string, mixed> */

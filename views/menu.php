@@ -17,5 +17,12 @@ return [
             'permissions' => [Permission::UserManage],
         ],
     ],
-    'mobile' => [],
+    'mobile' => [
+        [
+            'path' => '/m/receiving',
+            'label' => 'Átvétel',
+            'description' => 'Szállítmányok, kollik beolvasása, tételek készletre vétele.',
+            'permissions' => [Permission::ReceiptConfirm],
+        ],
+    ],
 ];

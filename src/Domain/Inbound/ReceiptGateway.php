@@ -8,6 +8,7 @@ use App\Domain\Shared\ConflictException;
 use App\Domain\Shared\ErrorCode;
 use App\Domain\Stock\Gateway\InboundGateway;
 use App\Domain\Stock\Gateway\PackageReceipt;
+use App\Domain\Stock\PackageItemFinder;
 use App\Domain\Stock\StockStatus;
 use LogicException;
 
@@ -57,11 +58,7 @@ final readonly class ReceiptGateway implements InboundGateway
         }
         $lines = $this->receipts->lockLines($packageId, $itemId);
         if ($lines === []) {
-            throw new ConflictException(
-                ErrorCode::ItemNotOnNotice,
-                'A cikk nem szerepel az avizón.',
-                ['known_item' => true],
-            );
+            throw PackageItemFinder::notOnNotice(['known_item' => true]);
         }
         if (!$lines[0]->isAdvised) {
             // A felvételével a jogosult már engedélyezte; várt mennyisége nincs, így megerősítendő többlete sem.

@@ -129,7 +129,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .form { display: flex; flex-direction: column; gap: var(--space-4); }
 .field { min-width: 0; margin: 0; padding: 0; border: 0; }
 .field > label, legend { display: block; margin-bottom: var(--space-1); padding: 0; font-weight: 600; }
-input:not([type="checkbox"]), select {
+input:not([type="checkbox"], [type="radio"]), select, textarea {
     width: 100%;
     min-height: var(--control-height);
     padding: var(--space-2) var(--space-3);
@@ -140,7 +140,7 @@ input:not([type="checkbox"]), select {
     font: inherit;
 }
 input[readonly] { border-style: dashed; }
-input[aria-invalid="true"]:not([type="checkbox"]) { border-color: var(--color-danger); }
+input[aria-invalid="true"]:not([type="checkbox"], [type="radio"]) { border-color: var(--color-danger); }
 .input-group { display: flex; gap: var(--space-2); }
 .input-group > input { flex: 1; min-width: 0; }
 .input-group > button { flex: none; }

@@ -76,6 +76,32 @@ return static function (Suite $suite): void {
         }
     });
 
+    $suite->integration('AC-117 Az átvétel oldalai receipt.confirm joggal nyílnak meg; csak keretek, adat nélkül', static function (World $w) use ($checked, $links): void {
+        $web = $w->web();
+        $owner = $w->owner('T1');
+        $package = $w->package($owner, [[$w->item($owner, 'P-1'), 5]]);
+        $paths = [
+            '/m/receiving', "/m/shipments/{$w->shipmentOf($package)}", "/m/shipments/{$w->shipmentOf($package)}/finish", "/m/packages/{$package}",
+            // A nem létezőnél a 404-et az adatkérés adja.
+            '/m/shipments/999999999', '/m/shipments/999999999/finish', '/m/packages/999999999',
+        ];
+        foreach ($w->column('SELECT code FROM roles') as $role) {
+            $web->account("u.{$role}", [$role], [$owner]);
+            $b = $web->loggedIn("u.{$role}", 'mobile');
+            $allowed = in_array($role, ['warehouse_worker', 'trouble_shooter', 'warehouse_manager', 'admin'], true);
+            Assert::same($allowed, in_array('/m/receiving', $links($checked($b->get('/m'))), true), "{$role}: menüpont");
+            foreach ($paths as $path) {
+                $html = $checked($b->get($path), $allowed ? 200 : 403);
+                foreach (['SZ-1', 'K-1', 'P-1', 'T1 Kitalált'] as $data) {
+                    Assert::notContains($data, $html, $path);
+                }
+                if ($allowed && preg_match('~/(\d+)~', $path, $id) === 1) {
+                    Assert::contains($id[1], $html, "{$path}: azonosító");
+                }
+            }
+        }
+    });
+
     $suite->integration('A menüpontok joga megegyezik az útvonaluk jogával', static function (World $w): void {
         $routes = array_column(
             array_filter($w->web()->http->router->routes(), static fn ($route): bool => $route->method === 'GET'),

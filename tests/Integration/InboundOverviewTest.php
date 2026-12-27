@@ -205,7 +205,8 @@ return static function (Suite $suite): void {
         $overview = $w->services->inbound->overview;
         $ids = static fn (?NoticeStatus $status, Page $page): array
             => array_column($overview->shipments($w->actor('auditor'), $status, $page), 'shipment_number');
-        Assert::same([['SZ-5', 'SZ-4'], ['SZ-1'], []], [$ids(null, new Page(1, 2)), $ids(null, new Page(3, 2)), $ids(null, new Page(4, 2))]);
+        // A folyamatban lévő (SZ-1) elöl, azon belül a legújabb.
+        Assert::same([['SZ-1', 'SZ-5'], ['SZ-2'], []], [$ids(null, new Page(1, 2)), $ids(null, new Page(3, 2)), $ids(null, new Page(4, 2))]);
         Assert::same(['SZ-1'], $ids(NoticeStatus::Receiving, new Page()));
         foreach ([[0, 50], [1, 0], [1, 201], [PHP_INT_MAX, 1]] as [$number, $size]) {
             Assert::fails(ErrorCode::InvalidInput, static fn (): Page => new Page($number, $size));

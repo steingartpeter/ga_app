@@ -289,12 +289,12 @@ A címek **[J]**. Minden írás CSRF-tokent és – ahol a táblázat jelöli �
 
 | Végpont | Forrás | Állapot |
 |---|---|---|
-| `GET /api/shipments` | `InboundOverview::shipments` | Bővítendő: H4 |
-| `GET /api/shipments/{id}` | – | Hiányzik: H4 |
+| `GET /api/shipments` | `InboundOverview` | Kész |
+| `GET /api/shipments/{id}` | `InboundOverview` | Kész |
 | `GET /api/shipments/{id}/differences` | `InboundOverview::differences` | Kész |
 | `GET /api/notices/{id}` | `InboundOverview::notice` | Kész |
-| `GET /api/packages/{id}`, `/receipts` | `InboundOverview::package`, `receipts` | Bővítendő: H5 |
-| `GET /api/packages/{id}/item?code=…` | – | Hiányzik: H5 |
+| `GET /api/packages/{id}`, `/receipts` | `InboundOverview::package`, `receipts` | Kész |
+| `GET /api/packages/{id}/item?code=…` | `PackageItemFinder` | Kész |
 | `GET /api/inbound-files`, `/{id}` | `InboundOverview::files`, `fileErrors` | Kész |
 | `GET /api/outbox-messages` | `OutboxService::problems` | Kész |
 | `GET /api/stock/location?barcode=…` | – | Hiányzik: H3 |
@@ -307,6 +307,8 @@ A címek **[J]**. Minden írás CSRF-tokent és – ahol a táblázat jelöli �
 A „kész” a szolgáltatásra vonatkozik; az időpontokat ott is át kell alakítani (H8).
 
 ### 6.3 Ami a háttérből hiányzik
+
+Elkészült az 1. szakaszban: H1 (a 3–5. szakasz végpontjai kivételével), H2, H7, H8, H10, H13; a 2. szakaszban: H4, H5.
 
 | # | Hiány | Miért kell |
 |---|---|---|

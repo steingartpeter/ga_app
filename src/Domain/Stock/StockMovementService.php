@@ -62,6 +62,7 @@ final readonly class StockMovementService
         private PickingGateway $picking,
         private OrderGateway $orders,
         private InboundGateway $inbound,
+        private PackageItemFinder $packageItems,
     ) {
     }
 
@@ -111,7 +112,7 @@ final readonly class StockMovementService
             if ($ownerId === null || !$actor->canSeeOwner($ownerId)) {
                 throw new NotFoundException(ErrorCode::PackageNotFound, 'A kolli nem található.');
             }
-            $itemId = $this->packageItemId($ownerId, $packageId, $itemCode);
+            $itemId = $this->packageItems->itemId($ownerId, $packageId, $itemCode);
             $seen = $this->locationByBarcode($actor, $receivingBarcode);
 
             $location = $this->locks->locations([$seen->id])[$seen->id];
@@ -1435,41 +1436,10 @@ final readonly class StockMovementService
     {
         $ids = $this->items->idsByCode($ownerId, $code);
         if (count($ids) > 1) {
-            throw self::itemAmbiguous();
+            throw PackageItemFinder::ambiguous();
         }
 
         return $ids[0] ?? throw new NotFoundException(ErrorCode::ItemNotFound, 'A cikk nem található.');
-    }
-
-    private static function itemAmbiguous(): ConflictException
-    {
-        return new ConflictException(
-            ErrorCode::ItemAmbiguous,
-            'A kód az egyik cikk vonalkódja és egy másik cikkszáma is. Jelezze az adminisztrátornak.',
-        );
-    }
-
-    /**
-     * A szkennelt kód feloldása a kolli cikkei között (spec-02, 3.6): a törzs másik cikkének azonos kódja nem számít.
-     * A kolliban nem szereplő cikket az InboundGateway::lockForReceipt() utasítja el, az avizó állapota után. A nem
-     * létező cikktől a details különbözteti meg, mert a teendő eltér.
-     */
-    private function packageItemId(int $ownerId, int $packageId, string $code): int
-    {
-        $ids = $this->items->idsByCode($ownerId, $code);
-        if ($ids === []) {
-            throw new ConflictException(
-                ErrorCode::ItemNotOnNotice,
-                'A cikk nem szerepel az avizón.',
-                ['known_item' => false],
-            );
-        }
-        $onPackage = $this->inbound->itemsOnPackage($packageId, $ids);
-        if (count($onPackage) > 1) {
-            throw self::itemAmbiguous();
-        }
-
-        return $onPackage[0] ?? $ids[0];
     }
 
     private function assertOwnerActive(int $ownerId): void

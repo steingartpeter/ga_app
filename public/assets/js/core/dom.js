@@ -39,3 +39,14 @@ const timeFormat = new Intl.DateTimeFormat('hu-HU', { dateStyle: 'medium', timeS
 export function localTime(utc) {
     return timeFormat.format(new Date(utc));
 }
+
+const dateFormat = new Intl.DateTimeFormat('hu-HU', { dateStyle: 'medium', timeZone: 'UTC' });
+
+/** Naptári nap (2026-12-27) átszámítás nélkül. */
+export function calendarDay(date) {
+    return dateFormat.format(new Date(date));
+}
+
+const pieceFormat = new Intl.NumberFormat('hu-HU');
+
+export const pieces = (quantity) => `${pieceFormat.format(quantity)} db`;

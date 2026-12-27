@@ -13,23 +13,40 @@ import { el, localTime } from './dom.js';
 import { clearMessage, describe, showError, showMessage } from './message.js';
 
 /**
- * A docs/spec-04-raktari-kepernyok.md 6.1 táblázatának request_id azonosítót fogadó címei. A helyi tároló tartalma nem
- * megbízható, ezért más cím onnan sem küldhető el.
+ * A docs/spec-04-raktari-kepernyok.md 6.1 táblázatának request_id azonosítót fogadó címei és a művelet neve. A helyi
+ * tároló tartalma nem megbízható: más cím onnan sem küldhető el, és a művelet fajtáját a cím mondja meg, nem a mentett
+ * megnevezés.
  */
-const REPEATABLE = new RegExp(`^/api/(${[
-    'shipments',
-    'shipments/ID/(arrivals|finish|close-not-arrived|cancel)',
-    'packages/ID/(undo-arrival|receipts|lines)',
-    'notices/ID/(unknown-goods|packages|close|reopen|cancel)',
-    'unknown-goods/ID/resolve',
-    'receipts/ID/correct',
-    'putaways',
-    'no-fit-reports',
-    'no-fit-reports/ID/(cancel|resolve)',
-    'assignments',
-    'transfers',
-    'transfers/ID/(pick-up|confirm|change-target|previous-target-empty|cancel)',
-].join('|').replaceAll('ID', '[1-9][0-9]*')})$`);
+const OPERATIONS = Object.entries({
+    'shipments': 'Kézi avizó felvétele',
+    'shipments/ID/arrivals': 'Kolli átvétele',
+    'shipments/ID/finish': 'Átvétel befejezése',
+    'shipments/ID/close-not-arrived': 'Meg nem érkezett szállítmány lezárása',
+    'shipments/ID/cancel': 'Szállítmány visszavonása',
+    'packages/ID/undo-arrival': 'Kolli átvételének visszavonása',
+    'packages/ID/receipts': 'Készletre vétel',
+    'packages/ID/lines': 'Tétel felvétele a kollira',
+    'notices/ID/unknown-goods': 'Ismeretlen áru jelzése',
+    'notices/ID/packages': 'Kolli felvétele',
+    'notices/ID/close': 'Eltérés lezárása',
+    'notices/ID/reopen': 'Avizó újranyitása',
+    'notices/ID/cancel': 'Kézi avizó visszavonása',
+    'unknown-goods/ID/resolve': 'Ismeretlen áru rendezése',
+    'receipts/ID/correct': 'Átvétel javítása',
+    'putaways': 'Betárolás',
+    'no-fit-reports': '„Nem fér el” jelzés',
+    'no-fit-reports/ID/cancel': '„Nem fér el” jelzés visszavonása',
+    'no-fit-reports/ID/resolve': '„Nem fér el” jelzés rendezése',
+    'assignments': 'Standard hely kijelölése',
+    'transfers': 'Áthelyezés indítása',
+    'transfers/ID/pick-up': 'Áthelyezés felvétele',
+    'transfers/ID/confirm': 'Áthelyezés igazolása',
+    'transfers/ID/change-target': 'Áthelyezés célhelyének módosítása',
+    'transfers/ID/previous-target-empty': 'Korábbi célhely ürességének igazolása',
+    'transfers/ID/cancel': 'Áthelyezés lemondása',
+}).map(([path, name]) => ({ pattern: new RegExp(`^/api/${path.replace('ID', '[1-9][0-9]*')}$`), name }));
+const operationName = (path) => OPERATIONS.find(({ pattern }) => pattern.test(path))?.name;
+
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** A legkésőbbi időpont, amelyet a Date kezelni tud. */
 const MAX_TIME = 8.64e15;
@@ -57,15 +74,15 @@ class RequestClosed extends ApiError {
  * Új művelet elküldése. Az ígéret csak végleges válasznál teljesül: bizonytalan kimenetelnél és foglalt rendszernél a
  * modul saját ablaka kéri az ismétlést, addig a hívó képernyő foglalt marad. Módosított tartalomhoz új hívás kell.
  *
- * @param {string} path a POST végpont címe, a REPEATABLE lista szerint
+ * @param {string} path a POST végpont címe, az OPERATIONS lista szerint
  * @param {object} body a kérés tartalma, request_id nélkül
- * @param {string} label a művelet a felhasználó szavaival, például „12 db DEMO-100 készletre vétele”
+ * @param {string} label a művelet tárgya, például „12 db DEMO-100, R-01”; a fajtáját a cím adja
  * @returns {Promise<{data: object, isRepeated: boolean}>} isRepeated: a siker egy bizonytalan kimenetelű kérés ismétlésére
  *     érkezett. Hibánál ApiError, megjeleníthető szöveggel; a képernyő ilyenkor is töltse be újra az adatait.
  *     Lemondás után a kód REQUEST_CANCELLED (nem könyvelődött) vagy REQUEST_ALREADY_RECORDED (már rögzítve volt)
  */
 export function submitOnce(path, body, label) {
-    if (!REPEATABLE.test(path) || hasSecret(body)) {
+    if (operationName(path) === undefined || hasSecret(body)) {
         throw new TypeError('Ez a kérés nem menthető és nem ismételhető.');
     }
     const requestId = crypto.randomUUID();
@@ -77,7 +94,7 @@ export function submitOnce(path, body, label) {
 }
 
 /** A bejelentkezett felhasználó függő műveleteinek megnevezése, a többi lapon folyamatban lévőké is. */
-export const pendingLabels = () => readAll().map((entry) => entry.label);
+export const pendingLabels = () => readAll().map(nameOf);
 
 /**
  * Az előző oldalról maradt függő kérések felkínálása, egymás után. Amelyiket egy másik lap éppen kezeli, arra vár, és csak
@@ -100,9 +117,9 @@ async function offer(entry, onSettled) {
     const place = document.getElementById('page-message');
     try {
         await settle(entry, true);
-        showMessage(place, `A művelet rögzítve van: ${entry.label}.`, { kind: 'success' });
+        showMessage(place, `A művelet rögzítve van. ${nameOf(entry)}.`, { kind: 'success' });
     } catch (error) {
-        showError(place, error, { text: `${entry.label}: ${describe(error)}` });
+        showError(place, error, { text: `${nameOf(entry)}. ${describe(error)}` });
     }
     if (!isPageLocked()) {
         onSettled();
@@ -221,7 +238,7 @@ function pendingDialog(entry, isResumed) {
         [repeat, withdrawal, quit].forEach((button) => { button.disabled = isBusy; });
         progress.textContent = isBusy ? 'Küldés folyamatban…' : '';
     };
-    const content = [el('p', {}, el('strong', {}, entry.label))];
+    const content = [el('p', {}, el('strong', {}, nameOf(entry)))];
     if (isResumed) {
         content.push(
             el('p', {}, `A művelet időpontja: ${localTime(entry.createdAt)}.`),
@@ -258,6 +275,7 @@ function pendingDialog(entry, isResumed) {
     };
 }
 
+const nameOf = (entry) => `${operationName(entry.path)}: ${entry.label}`;
 const keyOf = (entry) => PREFIX + entry.requestId;
 const holding = (entry, work) => navigator.locks.request(keyOf(entry), work);
 const forget = (entry) => localStorage.removeItem(keyOf(entry));
@@ -295,7 +313,7 @@ function readAll() {
 
 function isValid({ requestId, path, body, label, createdAt }) {
     return UUID.test(requestId)
-        && typeof path === 'string' && REPEATABLE.test(path)
+        && typeof path === 'string' && operationName(path) !== undefined
         && typeof body === 'object' && body !== null && !Array.isArray(body)
         && body.request_id === requestId && !hasSecret(body)
         && typeof label === 'string' && label !== ''

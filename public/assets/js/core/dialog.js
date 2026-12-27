@@ -78,9 +78,9 @@ export function openDialog({ title, content, isDismissible = true }) {
 }
 
 /** Megerősítés kérése; a szöveg nevezze meg a konkrét tételt. @returns {Promise<boolean>} */
-export async function confirmAction({ title, text, confirmLabel, isDangerous = false }) {
+export async function confirmAction({ title, text, confirmLabel, cancelLabel = 'Mégse', isDangerous = false }) {
     // Az első gomb kapja a fókuszt, ezért egy véletlen Enter nem indít műveletet.
-    const cancel = el('button', { type: 'button', class: 'button-secondary' }, 'Mégse');
+    const cancel = el('button', { type: 'button', class: 'button-secondary' }, cancelLabel);
     const confirm = el('button', { type: 'button', class: isDangerous ? 'button-danger' : false }, confirmLabel);
     const { close, closed } = openDialog({
         title,

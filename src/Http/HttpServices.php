@@ -17,8 +17,11 @@ use App\Domain\Shared\RequestRepository;
 use App\Domain\User\PasswordHasher;
 use App\Domain\User\UserServices;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\NoticeController;
+use App\Http\Controllers\PackageController;
 use App\Http\Controllers\PageController;
 use App\Http\Controllers\RequestController;
+use App\Http\Controllers\ShipmentController;
 use App\Http\Controllers\UserController;
 use PDO;
 use SensitiveParameter;
@@ -57,6 +60,9 @@ final readonly class HttpServices
             new UserController($users->users, $users->overview),
             new PageController($view, $users->overview, $returnPath),
             new RequestController(new RequestExecutor(new TransactionManager($pdo), new RequestRepository($pdo))),
+            new ShipmentController($warehouse),
+            new PackageController($warehouse),
+            new NoticeController($warehouse),
         );
         $errors = self::errors(new Logger("{$config['storage_root']}/logs", 'web'));
 

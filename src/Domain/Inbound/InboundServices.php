@@ -14,6 +14,7 @@ use App\Domain\Shared\RequestExecutor;
 use App\Domain\Shared\RequestRepository;
 use App\Domain\Stock\Gateway\InboundGateway;
 use App\Domain\Stock\NoFitReportRepository;
+use App\Domain\Stock\PackageItemFinder;
 use App\Domain\Stock\StockLocks;
 use App\Domain\Stock\StockRepository;
 use App\Domain\Stock\TransferTaskRepository;
@@ -119,7 +120,12 @@ final readonly class InboundServices
                 $owners,
                 $audit,
             ),
-            new InboundOverview(new InboundQueryRepository($pdo), $countPending),
+            new InboundOverview(
+                new InboundQueryRepository($pdo),
+                $countPending,
+                $items,
+                new PackageItemFinder($items, self::stockGateway($pdo)),
+            ),
         );
     }
 }

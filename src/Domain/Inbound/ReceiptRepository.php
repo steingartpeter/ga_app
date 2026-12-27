@@ -15,9 +15,11 @@ final class ReceiptRepository extends Repository
     /** Az egyezéstől eltérő tétel (l) és kolli (p); a lezárás és az eltérések listája ugyanezt a feltételt használja. */
     public const string LINE_DIFFERS = "(l.origin = 'UNADVISED' OR l.received_quantity <> l.expected_quantity
         OR l.damaged_quantity > 0 OR l.on_hold_quantity > 0 OR l.count_pending_quantity > 0)";
-    public const string PACKAGE_WITHOUT_STOCK = 'NOT EXISTS (
+    /** Készletre vett, vissza nem könyvelt darab a kolliban (p); ilyenkor az átvétele nem vonható vissza. */
+    public const string PACKAGE_HAS_STOCK = 'EXISTS (
         SELECT 1 FROM inbound_lines b WHERE b.package_id = p.id AND b.received_quantity > 0
     )';
+    public const string PACKAGE_WITHOUT_STOCK = 'NOT ' . self::PACKAGE_HAS_STOCK;
 
     /** @return list<NoticeLine> a fájl sorrendjében */
     public function lockLines(int $packageId, int $itemId): array
@@ -159,11 +161,10 @@ final class ReceiptRepository extends Repository
         );
     }
 
-    /** Készletre vett, vissza nem könyvelt mennyiség a kolliban. */
     public function packageHasStock(int $packageId): bool
     {
         return $this->row(
-            'SELECT id FROM inbound_lines WHERE package_id = :package_id AND received_quantity > 0 LIMIT 1',
+            'SELECT p.id FROM inbound_packages p WHERE p.id = :package_id AND ' . self::PACKAGE_HAS_STOCK,
             ['package_id' => $packageId],
         ) !== null;
     }

@@ -30,7 +30,7 @@ Mindkettőt a `public/assets/js/core/api.js` végzi: a képernyők csak a `reque
 
 **Háttérfrissítés.** Az időzítővel induló automatikus lekérdezés `X-Background-Refresh: 1` fejlécet küldjön: így nem számít tevékenységnek, és nem tartja életben a munkamenetet.
 
-**Ismétlés.** A készletmozgások és a beérkeztetés későbbi végpontjai `request_id` (UUID) mezőt kapnak. Ezt a felület a művelet indításakor egyszer állítja elő, és hálózati hiba, 401, 500 vagy 503 után változatlan tartalommal, ugyanazzal az azonosítóval küldi újra; így nem könyvelődik kétszer. A képernyők ezeket a végpontokat csak a `submitOnce()` függvénnyel (`js/core/pending.js`) hívják, nem közvetlenül a `request()`-tel: az állítja elő az azonosítót, menti a függő kérést, és kezeli az ismétlést. A függő kérés a `POST /api/requests/cancel` végponttal vonható vissza. Hiányzó vagy hibás alakú azonosító: 422 `INVALID_INPUT`, `details.field`: `request_id`. A lenti végpontoknak nincs `request_id`-ja, helyette:
+**Ismétlés.** A készletmozgások és a beérkeztetés későbbi végpontjai `request_id` (UUID) mezőt kapnak. Ezt a felület a művelet indításakor egyszer állítja elő, és hálózati hiba, 401, 500 vagy 503 után változatlan tartalommal, ugyanazzal az azonosítóval küldi újra; így nem könyvelődik kétszer. A képernyők ezeket a végpontokat csak a `submitOnce()` függvénnyel (`js/core/pending.js`) hívják, nem közvetlenül a `request()`-tel: az állítja elő az azonosítót, menti a függő kérést, és kezeli az ismétlést. A függő kérés a `POST /api/requests/cancel` végponttal vonható vissza. Hiányzó vagy hibás alakú azonosító: 422 `INVALID_INPUT`, `details.field`: `request_id`. A belépés és a felhasználókezelés végpontjainak nincs `request_id`-ja, helyette:
 
 - a módosítás `version` mezője miatt a már végrehajtott kérés ismétlése 409 `CONCURRENT_CHANGE`; az adatlap újratöltése megmutatja az eredményt;
 - a felvétel ismétlése 409 `USERNAME_EXISTS`;
@@ -199,3 +199,85 @@ A `version` az adatlappal kapott érték; a módosítás válasza már az újat 
 | 409 | `LAST_ADMIN` | Ő az utolsó aktív admin |
 | 422 | `USER_ROLES_NOT_ALLOWED` | Nincs szerepkör, vagy a tulajdonosi felhasználó mással együtt szerepel |
 | 422 | `USER_NEEDS_OWNER` | A tulajdonosi felhasználóhoz vagy a beszerzőhöz nincs tulajdonos |
+
+## Átvétel
+
+A `docs/spec-04-raktari-kepernyok.md` M1–M4 képernyőihez. Mindegyikhez `receipt.confirm` kell, a kolli és a tétel felvételéhez helyette `inbound.authorize`; az olvasáshoz a készlet olvasásának joga is (`stock.view` vagy `stock.view_all`). Az idegen és a nem létező szállítmány, kolli és avizó válasza azonos: 404 `SHIPMENT_NOT_FOUND`, `PACKAGE_NOT_FOUND`, `NOTICE_NOT_FOUND`. A válaszok a munkamenet tulajdonosi szűrőjével készülnek; tételérték és pénznem egyikben sincs, `inbound.view_value` joggal sem.
+
+### Oldalak
+
+| Cím | Hozzáférés | Sablon | Változók a `$currentUser` mellett |
+|---|---|---|---|
+| `GET /m/receiving` | `receipt.confirm` | `mobile/receiving` | – |
+| `GET /m/shipments/{id}` | `receipt.confirm` | `mobile/shipment` | `$shipmentId` |
+| `GET /m/packages/{id}` | `receipt.confirm` | `mobile/package` | `$packageId` |
+| `GET /m/shipments/{id}/finish` | `receipt.confirm` | `mobile/finish` | `$shipmentId` |
+
+Az oldal csak a keret, adatot nem tartalmaz; nem létező azonosítónál is megjelenik, a 404-et az adatkérés adja.
+
+### Olvasás
+
+| Végpont | Válasz (`data`) |
+|---|---|
+| `GET /api/shipments?status=ANNOUNCED,RECEIVING&q=…&page=1&size=50` | `{"shipments": […], "page", "size", "total"}` |
+| `GET /api/shipments/{id}` | szállítmány a kollikkal |
+| `GET /api/shipments/{id}/differences` | `{"missing_packages", "packages_without_stock", "lines", "unknown_goods"}` |
+| `GET /api/packages/{id}` | kolli a cikkenként összesített mennyiségekkel |
+| `GET /api/packages/{id}/item?code=…` | a beolvasott cikk a kollin |
+| `GET /api/packages/{id}/receipts` | `{"receipts": […]}` |
+
+A `status` vesszővel tagolt avizóállapotok listája (`ANNOUNCED`, `RECEIVING`, `DISCREPANCY`, `CLOSED`, `CANCELLED`), elhagyva mind; a szűrő a látható avizókra vonatkozik. A `q` a szállítmányazonosító vagy a rendszám részlete, a kis- és nagybetű nem számít. A folyamatban lévő (`RECEIVING`) szállítmány elöl áll, azon belül a legújabb.
+
+```json
+{"id": 5, "shipment_number": "SZ-1001", "source": "FILE", "carrier_name": "Minta Fuvar", "vehicle_plate": "ABC-123",
+ "departed_on": "2026-12-27", "created_at": "2026-12-27T08:15:00Z",
+ "notices": [{"id": 9, "owner_id": 3, "owner_code": "MINTA", "owner_name": "Minta Alkatrész Kft.",
+              "status": "RECEIVING", "package_count": 12, "arrived_count": 3}]}
+```
+
+A `source` értéke `FILE` (kollilista) vagy `MANUAL` (kézi avizó); kézinél a `carrier_name`, a `vehicle_plate` és a `departed_on` `null`.
+
+A szállítmány adatlapja ugyanez, és a `packages` lista:
+
+```json
+{"id": 21, "notice_id": 9, "owner_id": 3, "owner_name": "Minta Alkatrész Kft.", "package_number": "70001",
+ "package_type": null, "origin": "ADVISED", "status": "ARRIVED", "arrived_at": "2026-12-27T09:00:00Z",
+ "line_count": 12, "received_line_count": 8, "has_receipts": true}
+```
+
+Az `origin` kollinál és cikknél is `ADVISED` (avizált) vagy `UNADVISED` (a jogosult vette fel; cikknél a várt mennyiség 0). A `status` értéke `EXPECTED` vagy `ARRIVED`. A `package_type` a kollilista szabad szövege, legfeljebb 64 karakter, vagy `null`.
+
+A `has_receipts` a visszavonhatóságot mutatja: igaz esetén a kolli átvétele nem vonható vissza. Akkor is igaz, ha az átvétel javítása leltárra vár, pedig ilyenkor az átvett mennyiség nulla is lehet. A visszavonáshoz ezen felül `RECEIVING` avizó és átvett kolli kell.
+
+A kolli adatlapja a fenti mezők mellett: `shipment_id`, `shipment_number`, `notice_status`, `invoice_number` (felvett kollinál `null` lehet) és `items`:
+
+```json
+{"item_id": 40, "item_number": "DEMO-100", "item_name": "Olajszűrő", "item_status": "ACTIVE", "origin": "ADVISED",
+ "line_count": 2, "expected_quantity": 7, "received_quantity": 4, "damaged_quantity": 0, "on_hold_quantity": 0}
+```
+
+A `GET /api/packages/{id}/item` egy ilyen elemet ad. A kódot a készletre vétellel azonos szabállyal oldja fel (cikkszám vagy vonalkód). Várt kollinál is válaszol. Hibái a készletre vételéi (409): `ITEM_NOT_ON_NOTICE` (`details.known_item`; ismert cikknél itt `details.item_number` és `details.item_name` is, a készletre vételnél csak a `known_item`), `ITEM_AMBIGUOUS`.
+
+A `receipts` eleme: `id`, `item_id`, `item_number`, `quantity`, `status`, `stock_status`, `location`, `received_by`, `received_at`, `corrected_at`, `correction_reason`, `reported_quantity`, `replacement_receipt_id`. A `status` értéke `VALID`, `REVERSED` (javított) vagy `COUNT_REQUESTED` (a javítás leltárra vár), a `stock_status` értéke `AVAILABLE`, `DAMAGED` vagy `ON_HOLD`.
+
+Az eltérések `missing_packages` és `packages_without_stock` eleme kolli, a `lines` eleme: `id`, `notice_id`, `package_id`, `package_number`, `item_number`, `item_name`, `origin`, `expected_quantity`, `received_quantity`, `damaged_quantity`, `on_hold_quantity`; az `unknown_goods` eleme: `id`, `notice_id`, `package_id`, `description`, `quantity`, `reported_at`.
+
+### Írás
+
+Mindegyik törzsében `request_id` is van; a siker státusza 200. A `…_NOT_FOUND` kódok 404-et, a táblázat többi hibája 409-et ad.
+
+| Végpont | Törzs | Főbb hibák |
+|---|---|---|
+| `POST /api/shipments/{id}/arrivals` | `package_number` | `PACKAGE_NOT_FOUND`, `PACKAGE_ALREADY_ARRIVED` (`details.package_id`), `NOTICE_STATUS_NOT_ALLOWED` |
+| `POST /api/packages/{id}/undo-arrival` | – | `PACKAGE_HAS_RECEIPTS`, `PACKAGE_NOT_ARRIVED` |
+| `POST /api/packages/{id}/receipts` | `item_code`, `location`, `quantity`, `status` (`AVAILABLE`, `DAMAGED`), `surplus_confirmed` (kötelező logikai) | `SURPLUS_NOT_CONFIRMED` (`details.expected`, `received`, `total`), `ITEM_NOT_ON_NOTICE`, `PACKAGE_NOT_ARRIVED`, a hely hibái |
+| `POST /api/notices/{id}/unknown-goods` | `description` (legfeljebb 500 karakter), `quantity`, `package_id` (elhagyható) | `NOTICE_STATUS_NOT_ALLOWED` |
+| `POST /api/shipments/{id}/finish` | – | `NOTICE_STATUS_NOT_ALLOWED` |
+| `POST /api/notices/{id}/packages` | `package_number`, `item_codes` (lista), `invoice_number` (elhagyható) | `PACKAGE_EXISTS`, `ITEM_NOT_FOUND` |
+| `POST /api/packages/{id}/lines` | `item_code` | `ITEM_ON_PACKAGE`, `ITEM_NOT_FOUND` |
+
+Nem avizált (`UNADVISED`) tételnél nincs `SURPLUS_NOT_CONFIRMED`: a felvétele már engedélyezés volt.
+
+A készletre vétel válasza készletművelet: `owner_id`, `item_id`, `quantity`, `location_id`, `operation_id`, `stock_status`, `receipt_id` és a többi mező `null` értékkel. A `stock_status` a tényleges állapot: `ON_HOLD` esetén az áru visszatartott, akkor is, ha épként könyvelték.
+
+A többi válasza: `{"shipment_id": 5, "notices": [{"id": 9, "status": "RECEIVING"}], "package_ids": [21], "line_id": null, "unknown_goods_id": null}`; a `notices` a művelet utáni állapot.

@@ -69,7 +69,7 @@ return static function (Suite $suite): void {
             }
             $checked++;
         }
-        Assert::same(10, $checked, 'Állapotváltoztató végpontok száma');
+        Assert::same(17, $checked, 'Állapotváltoztató végpontok száma');
         Browser::error($web->browser()->post('/api/login'), 403, 'CSRF_INVALID');
         $w->assertUnchanged($before, 'A CSRF-hibás kérés változást hagyott');
         Assert::same($files, array_map(file_get_contents(...), $web->sessionFiles()), 'A hibás kérés meghosszabbította a munkamenetet');
@@ -170,9 +170,11 @@ return static function (Suite $suite): void {
 
     $suite->integration('AC-111 Munkamenet nélkül a belépőoldalakon kívül minden útvonal elutasított', static function (World $w) use ($url, $name, $isApi, $public): void {
         $web = $w->web();
-        $exceptions = [];
+        [$exceptions, $withoutPermission] = [[], []];
         foreach ($web->http->router->routes() as $route) {
-            Assert::true($route->access->isPublic || str_contains($route->pattern, '/users') === ($route->access->permissions !== []), "Hiányzó jog: {$name($route)}");
+            if (!$route->access->isPublic && $route->access->permissions === []) {
+                $withoutPermission[] = $name($route);
+            }
             if ($route->access->isPublic) {
                 $exceptions[] = $name($route);
                 continue;
@@ -192,6 +194,11 @@ return static function (Suite $suite): void {
         }
         sort($exceptions);
         Assert::same($public, $exceptions, 'Bejelentkezés nélkül elérhető útvonalak');
+        sort($withoutPermission);
+        Assert::same([
+            'GET /', 'GET /api/session', 'GET /m', 'GET /m/password', 'GET /password', 'POST /api/logout', 'POST /api/password',
+            'POST /api/requests/cancel',
+        ], $withoutPermission, 'Külön jog nélkül elérhető útvonalak');
     });
 
     $suite->integration('Minden válaszon ott vannak a biztonsági fejlécek, és a süti védett', static function (World $w): void {

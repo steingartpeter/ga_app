@@ -239,7 +239,7 @@ return static function (Suite $suite): void {
     });
 
     foreach ([
-        'AC-03, AC-18 HTTP 404 és 403 válasz, CSRF-token' => 'Még nincs készletet érintő HTTP-végpont; a kivétel típusát a service-tesztek, a 403, 404 és CSRF választ a HttpTest ellenőrzi.',
+        'AC-03, AC-18 HTTP 404 és 403 válasz, CSRF-token' => 'A betárolásnak és az áthelyezésnek még nincs HTTP-végpontja; az átvételét a ReceivingApiTest, a kivétel típusát a service-tesztek ellenőrzik.',
         'AC-04 Nyitott feladat célhelyének inaktiválása, tárhelykezelés' => 'Nincs tárhelykezelő szolgáltatás, és ezt az adatbázis sem tiltja.',
         'AC-11, AC-15, AC-35 Szedés indításának tiltása, megkezdett szedés befejezése' => 'Nincs komissiózási modul.',
         'AC-11, AC-15 Leltár indításának tiltása' => 'Nincs leltármodul.',

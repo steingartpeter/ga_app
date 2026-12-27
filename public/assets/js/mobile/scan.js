@@ -3,10 +3,11 @@
  * egyszerre egy mezője aktív. A beolvasott kód változatlanul jut a képernyőhöz: nincs nagybetűsítés és levágás.
  */
 import { el } from '../core/dom.js';
-import { isTextField, SCAN_GAP_MS, scanKey } from '../core/keys.js';
+import { dropKey, isTextField, SCAN_GAP_MS, scanKey } from '../core/keys.js';
 import { clearMessage, showError, showMessage } from '../core/message.js';
 
 const BUSY = 'Várja meg az előző művelet végét.';
+const NOT_EXPECTED = 'Most nem kód következik. A beolvasott kódot nem használtuk fel.';
 const LOOKS_LIKE_CODE = 'Ez vonalkódnak tűnik, nem darabszámnak.';
 const MAX_DIGITS = 5;
 
@@ -25,6 +26,7 @@ export function createScanner(root) {
     let lastCode = null;
     /** Egy eldobott szkennelés utolsó karakterének ideje; a maradéka nem kerülhet csonka kódként a mezőbe. */
     let droppedAt = null;
+    let dropReason = BUSY;
     const notice = el('div', { class: 'scan-notice', role: 'alert' });
     root.append(notice);
 
@@ -44,22 +46,28 @@ export function createScanner(root) {
         }
         const isTail = droppedAt !== null && event.timeStamp - droppedAt < SCAN_GAP_MS;
         if (isBusy || isTail) {
-            event.preventDefault();
-            event.stopImmediatePropagation();
+            dropKey(event);
             const isScan = droppedAt !== null;
             droppedAt = isEnter ? null : event.timeStamp;
+            dropReason = isBusy ? BUSY : dropReason;
             // Egyetlen Enter nem szkennelés: nyomva tartott billentyű vagy az olvasó második sorvége.
             if (isEnter && isScan) {
                 signalError();
-                showMessage(notice, BUSY, { kind: 'warning' });
+                showMessage(notice, dropReason, { kind: 'warning' });
             }
             return;
         }
         droppedAt = null;
-        if (active === null || event.target === active.input || isTextField(event.target)) {
+        // A legördülő lista a karakterekre másik elemre ugrana, ezért oda szkennelés nem érkezhet.
+        if ((isTextField(event.target) && !event.target.matches('select')) || isEnter || event.key === ' ') {
             return;
         }
-        if (!isEnter && event.key !== ' ') {
+        if (active === null) {
+            // Például a darabszám lépésénél, ha a fókusz egy gombon áll: a kód záró Entere nem könyvelhet.
+            dropKey(event);
+            droppedAt = event.timeStamp;
+            dropReason = NOT_EXPECTED;
+        } else {
             // A fókusz váltása után a böngésző ezt a karaktert is már a mezőbe írja.
             active.focus();
         }
@@ -96,10 +104,13 @@ export function createScanner(root) {
     /**
      * Szkennelt mező. Az onScan a kódot kapja; ha hibát dob, a mező aktív marad, a szöveg kijelölve. Siker után az onScan
      * aktiválja a következő lépést; enélkül ugyanez a mező várja a következő kódot.
-     * @param {{id: string, label: string, onScan: (code: string) => Promise<void>|void}} options
-     * @returns {{element: HTMLElement, input: HTMLInputElement, activate: () => void, clear: () => void}}
+     * @param {{id: string, label: string, onScan: (code: string) => Promise<void>|void,
+     *     onError?: (error: Error) => (object|void)}} options onError: a showError beállításait adhatja vissza: más szöveget
+     *     vagy egy gombot
+     * @returns {{element: HTMLElement, input: HTMLInputElement, activate: () => void, clear: () => void,
+     *     reject: (error: Error) => void}} reject: a kódot egy későbbi művelet utasította el
      */
-    function codeField({ id, label, onScan }) {
+    function codeField({ id, label, onScan, onError = () => {} }) {
         const input = el('input', {
             id, class: 'scan-input', type: 'text', inputmode: 'none', enterkeyhint: 'go', autocomplete: 'off',
             autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'aria-describedby': `${id}-status ${id}-error`,
@@ -127,6 +138,15 @@ export function createScanner(root) {
         function activate() {
             active = field;
             focus();
+        }
+        function reject(failure) {
+            // A visszavont vagy már rögzített művelet nem a kód hibája.
+            if (failure.kind === undefined) {
+                signalError();
+                input.setAttribute('aria-invalid', 'true');
+            }
+            showError(error, failure, onError(failure) ?? {});
+            activate();
         }
 
         input.addEventListener('focus', () => { active = field; });
@@ -168,13 +188,7 @@ export function createScanner(root) {
             input.readOnly = false;
             status.textContent = '';
             if (failure !== null) {
-                // A visszavont vagy már rögzített művelet nem a kód hibája.
-                if (failure.kind === undefined) {
-                    signalError();
-                    input.setAttribute('aria-invalid', 'true');
-                }
-                showError(error, failure);
-                activate();
+                reject(failure);
             } else if (active === field) {
                 focus();
             }
@@ -183,6 +197,7 @@ export function createScanner(root) {
             element,
             input,
             activate,
+            reject,
             clear() {
                 input.value = '';
                 clearError();
@@ -250,7 +265,12 @@ export function createScanner(root) {
         };
     }
 
-    return { codeField, quantityField, run };
+    /** Most nem kód következik: a beérkező szkennelés jelzéssel elvész. */
+    function deactivate() {
+        active = null;
+    }
+
+    return { codeField, quantityField, run, deactivate };
 }
 
 function findError(text, lastCode) {

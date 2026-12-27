@@ -67,6 +67,31 @@ final readonly class PageController
         ]);
     }
 
+    /*
+     * Az átvétel oldalai csak keretek: adatot nem kérdeznek le, ezért nem létező azonosítónál is megjelennek. A 404-et a
+     * JSON-végpont adja, így a lejárt munkamenet mobilon helyben, az oldal elhagyása nélkül újítható meg.
+     */
+
+    public function receiving(Context $context): Response
+    {
+        return $this->show($context, 'mobile/receiving', 'Átvétel');
+    }
+
+    public function shipment(Context $context): Response
+    {
+        return $this->show($context, 'mobile/shipment', 'Szállítmány', ['shipmentId' => $context->parameters['id']]);
+    }
+
+    public function package(Context $context): Response
+    {
+        return $this->show($context, 'mobile/package', 'Kolli', ['packageId' => $context->parameters['id']]);
+    }
+
+    public function finish(Context $context): Response
+    {
+        return $this->show($context, 'mobile/finish', 'Átvétel befejezése', ['shipmentId' => $context->parameters['id']]);
+    }
+
     /** @param array<string, mixed> $data */
     private function show(Context $context, string $template, string $title, array $data = []): Response
     {

@@ -30,6 +30,13 @@ export function isTextField(element) {
     );
 }
 
+/** Egy szkennelés billentyűjének elnyelése: a fókuszált gombot sem nyomhatja meg. */
+export function dropKey(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    hasDroppedSpace ||= event.key === ' ';
+}
+
 /** Ablak megnyitásakor hívandó: ha éppen szkennelnek, a kód vége elvész. */
 export function dropScanTail() {
     isDroppingTail = performance.now() - lastCharacterAt < SCAN_GAP_MS;
@@ -50,9 +57,7 @@ addEventListener('keydown', (event) => {
     const isDropped = document.querySelector('dialog[open]') !== null
         && (isDroppingTail || (!isTextField(event.target) && (isContinued || (kind === 'character' && event.key !== ' '))));
     if (isDropped) {
-        event.preventDefault();
-        event.stopPropagation();
-        hasDroppedSpace ||= event.key === ' ';
+        dropKey(event);
     }
     if (kind === 'enter') {
         lastCharacterAt = -Infinity;

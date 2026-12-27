@@ -66,6 +66,7 @@ final readonly class StockServices
                 $picking,
                 $orders,
                 $inbound,
+                new PackageItemFinder($items, $inbound),
             ),
             new ItemService($transactions, $items, $owners, $locks, $closureCheck, $audit),
         );

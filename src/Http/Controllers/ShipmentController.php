@@ -1,0 +1,77 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Controllers;
+
+use App\Core\JsonObject;
+use App\Core\Response;
+use App\Domain\Inbound\NoticeStatus;
+use App\Domain\Shared\Page;
+use App\Http\Context;
+use App\Http\ReceivingJson;
+use App\Http\WarehouseServices;
+
+/** Szállítmányok az átvételhez. */
+final readonly class ShipmentController
+{
+    public function __construct(private WarehouseServices $warehouse)
+    {
+    }
+
+    public function index(Context $context): Response
+    {
+        $request = $context->request;
+
+        return Response::data(ReceivingJson::shipmentPage($this->warehouse->inbound()->overview->shipmentPage(
+            $context->user()->actor,
+            self::statuses($request->queryString('status')),
+            $request->queryString('q'),
+            new Page($request->queryInt('page', 1), $request->queryInt('size', 50)),
+        )));
+    }
+
+    public function show(Context $context): Response
+    {
+        return Response::data(ReceivingJson::shipmentWithPackages($this->warehouse->inbound()->overview->shipment(
+            $context->user()->actor,
+            $context->parameters['id'],
+        )));
+    }
+
+    public function differences(Context $context): Response
+    {
+        return Response::data(ReceivingJson::differences($this->warehouse->inbound()->overview->differences(
+            $context->user()->actor,
+            $context->parameters['id'],
+        )));
+    }
+
+    public function arrive(Context $context): Response
+    {
+        return Response::data($this->warehouse->inbound()->receiving->arrivePackage(
+            $context->user()->actor,
+            $context->request->requestId(),
+            $context->parameters['id'],
+            $context->request->string('package_number'),
+        )->toArray());
+    }
+
+    public function finish(Context $context): Response
+    {
+        return Response::data($this->warehouse->inbound()->receiving->finishReceiving(
+            $context->user()->actor,
+            $context->request->requestId(),
+            $context->parameters['id'],
+        )->toArray());
+    }
+
+    /** @return list<NoticeStatus> */
+    private static function statuses(?string $list): array
+    {
+        return array_map(
+            static fn (string $status): NoticeStatus => NoticeStatus::tryFrom($status) ?? throw JsonObject::invalid('status'),
+            $list === null ? [] : array_values(array_unique(explode(',', $list))),
+        );
+    }
+}
