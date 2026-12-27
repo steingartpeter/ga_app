@@ -110,11 +110,12 @@ return static function (Suite $suite): void {
         $suite->integration("{$status} célhelyre nem lehet betárolni, a válasz az okot megnevezi (6.)", static function (World $w) use ($status, $label): void {
             $w->example();
             $owner = $w->ownerOf('R');
-            $w->receive($owner, $w->item($owner, 'P-2'), 'R', 5);
+            $w->location('R2', 'RECEIVING');
+            $w->receive($owner, $w->item($owner, 'P-2'), 'R2', 5);
             $w->location('N', 'NEW_PART', $status);
             $e = $w->refused(
                 ErrorCode::LocationStatusNotAllowed,
-                $w->call('warehouse_worker', 'putAway', 'R', 'P-2', 5, 'N'),
+                $w->call('warehouse_worker', 'putAway', 'R2', 'P-2', 5, 'N'),
             );
             Assert::contains($label, $e->getMessage());
             // Összerendelt cikknél ugyanez a standard helyre érvényes; annak tulajdonosa van, így nem lehet inaktív.

@@ -246,7 +246,8 @@ return static function (Suite $suite): void {
     $suite->integration('Átvételi helynél nagyobb jelzés és összerendelés nélküli cikk jelzése elutasítva', static function (World $w): void {
         [$owner] = $w->example();
         $w->refused(ErrorCode::InsufficientStock, $w->call('warehouse_worker', 'reportNoFit', 'R', 'P-1', 61));
-        $w->receive($owner, $w->item($owner, 'P-2'), 'R', 5);
-        $w->refused(ErrorCode::ItemHasNoLocation, $w->call('warehouse_worker', 'reportNoFit', 'R', 'P-2', 5));
+        $w->location('R2', 'RECEIVING');
+        $w->receive($owner, $w->item($owner, 'P-2'), 'R2', 5);
+        $w->refused(ErrorCode::ItemHasNoLocation, $w->call('warehouse_worker', 'reportNoFit', 'R2', 'P-2', 5));
     });
 };

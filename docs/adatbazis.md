@@ -226,9 +226,9 @@ Ezekre teszt kell, mert hibás kód esetén az adatbázis nem jelez:
 1. A készlet egyenlő a mozgások összegével, és a két helyet érintő művelet mindkét sora elkészül.
 2. `STORAGE` helyen csak az oda rendelt cikk készlete állhat.
 3. A `reserved_quantity` egyenlő a rendelési foglalások és a nyitott zárolási, feloldási feladatok összegével; foglalni csak standard helyen lehet.
-4. A lefoglalt célhelyre (`target_location_id`, `previous_target_location_id`) más nem tárolható be, és más feladat sem használhatja. Ugyanez igaz a zárolás `BLOCKED` helyére két tulajdonos esetén.
+4. A lefoglalt célhelyre (`target_location_id`, `previous_target_location_id`) más nem tárolható be, és más feladat sem használhatja.
 5. A feladat és a jelzés helyei a tulajdonoshoz tartoznak vagy szabadok; a jelzés átvételi helye `RECEIVING`, a zárolás forrása `STORAGE`, `RECEIVING` vagy `NEW_PART`.
-6. A kint lévő áru helyére (`outstanding_location_id`) a feladat lezárásáig csak ugyanaz a tulajdonos vehet át, és a típusa nem változhat.
+6. A kint lévő áru helyére (`outstanding_location_id`) a feladat lezárásáig csak ugyanaz a cikk vehető át, és a hely típusa nem változhat.
 7. A `locations.owner_id` értéke `NULL` lesz, amikor a hely kiürül és nincs összerendelése.
 8. A teljes áthelyezés mennyisége a teljes készlet, és a forráshely mennyisége közben nem változik.
 9. A tárhely, a cikk és a tulajdonos állapotának hatása: `LOCKED`, `COUNTING`, `INACTIVE`, `PHASING_OUT`, `DISCONTINUED`, valamint az inaktiválás feltételei nyitott feladat esetén.
@@ -250,7 +250,9 @@ Ezekre teszt kell, mert hibás kód esetén az adatbázis nem jelez:
 24. Mindig marad aktív admin; `owner_user` más szerepkörrel nem vonható össze; `owner_user` és `purchaser` mellett van tulajdonos.
 25. A `security_version` nő, amikor a jelszó, a szerepkör, a tulajdonos vagy az állapot változik; a `row_version`, amikor az admin módosít. A felhasználónév kisbetűs, ékezet nélküli.
 
-Az 1. és a 2. pont egyeztető lekérdezései; mindkettőnek üres eredményt kell adnia:
+26. `RECEIVING`, `NEW_PART` és `BLOCKED` helyen egyszerre egyetlen cikk állhat, bármelyik ott engedett állapotban (`spec-01`, 4.1). Foglal az a nyitott feladat is, amelynek a hely a forrása, a célja vagy a kint lévő áru helye.
+
+Az 1., a 2. és a 26. pont egyeztető lekérdezései; mindegyiknek üres eredményt kell adnia:
 
 ```sql
 SELECT owner_id, item_id, location_id, hu_key, stock_status, SUM(quantity) AS difference
@@ -268,7 +270,17 @@ FROM stock s
 LEFT JOIN location_assignments a
        ON a.owner_id = s.owner_id AND a.item_id = s.item_id AND a.location_id = s.location_id
 WHERE s.location_type = 'STORAGE' AND a.id IS NULL;
+
+SELECT location_id, COUNT(DISTINCT item_id) AS item_count
+FROM stock
+WHERE location_type IN ('RECEIVING', 'NEW_PART', 'BLOCKED') AND quantity > 0
+GROUP BY location_id
+HAVING item_count > 1;
 ```
+
+**Miért nem az adatbázis védi a 26. pontot.** Egyedi kulcs a `stock` táblán nem jó: egy cikknek több állapotú sora állhat egy helyen, és az `ON DUPLICATE KEY UPDATE` egy második egyedi kulcs ütközésekor más cikk sorát növelné. Összetett idegen kulcshoz a hely aktuális cikkét a `locations` táblában is vezetni kellene, a `PACKING` és a `SHIPPING` hely kivételével; a nyitott feladat miatti foglaltságot ez sem fedné le, és a szabály bevezetése előtt vegyesen feltöltött hely miatt a migráció megállna. A védelem ezért a `StockRules::assertUnassignedTarget()`, a tárhelysor zárolása után. A `stock` táblát egyetlen szolgáltatás írja, és minden írója zárolja a tárhelyet, így két egyidejű kérés közül a második már az első eredményét látja.
+
+A korábban vegyesen feltöltött helyre új áru nem könyvelhető, amíg csak egy cikk nem marad rajta; a rajta álló áru elvihető és az átvétele javítható.
 
 ## A készletmozgató szolgáltatás működése
 

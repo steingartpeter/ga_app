@@ -161,6 +161,7 @@ Tétel nélküli kollifejléc és fejléc nélküli kollitétel szerkezeti hiba.
 - A csomagazonosító a szállítmányon belül egyedi, több tulajdonos esetén is.
 - Ha a szállítmány tulajdonosa nem állapítható meg, az áru nem vehető fel a rendszerbe, amíg a raktárvezető nem tisztázza **[J]**.
 - Az üres `RECEIVING` helyet az első könyvelés köti a tulajdonoshoz. Ha két tulajdonos áruját ugyanarra az üres helyre rakták le, a második könyvelés elutasítva, és az árut át kell vinni **[K]** az egy hely, egy tulajdonos szabály miatt.
+- Egy `RECEIVING` helyen egyszerre csak egy cikkszám állhat **[K]** (`spec-01` 4.1). A kolli minden cikkéhez külön szabad átvételi hely kell; ugyanannak a cikknek az ép és sérült darabjai állhatnak egy helyen.
 - Megszakításkor csak az igazolt részletek könyveltek; az avizó `RECEIVING` marad, más dolgozó folytathatja.
 - Nyitott „nem fér el” jelzés az átvételt nem akadályozza (`spec-01`, 8. döntés).
 

@@ -40,7 +40,9 @@ return static function (Suite $suite): void {
         Assert::same([[$own], [], []], [array_column($differences['missing_packages'], 'id'), $differences['lines'], $differences['unknown_goods']]);
         Assert::same(10, $overview->package($user, $own)['items'][0]['expected_quantity']);
         Assert::notContains('70001', json_encode([$rows, $differences]));
-        Assert::notContains('T1', json_encode([$rows, $differences]));
+        // A puszta „T1” az időpontokra (…T10:15:00Z) is illeszkedne.
+        Assert::notContains('T1 Kital', json_encode([$rows, $differences]));
+        Assert::notContains('"T1"', json_encode([$rows, $differences]));
         foreach (['package', 'receipts'] as $method) {
             Assert::fails(ErrorCode::PackageNotFound, static fn (): array => $overview->{$method}($user, $foreign));
         }
@@ -121,7 +123,8 @@ return static function (Suite $suite): void {
         [$first, $second] = [$w->stocked($owner, 'P-1', 'A', 1), $w->item($owner, 'P-2')];
         $w->location('R', 'RECEIVING');
         $id = $w->package($owner, [[$first, 4], [$second, 5], [$first, 3]]);
-        $w->do('warehouse_worker', 'receive', $id, 'P-2', 'R', 5);
+        $w->location('R2', 'RECEIVING');
+        $w->do('warehouse_worker', 'receive', $id, 'P-2', 'R2', 5);
         $receipt = $w->do('warehouse_worker', 'receive', $id, 'P-1', 'R', 7)->receiptId;
         $overview = $w->services->inbound->overview;
         $worker = $w->actor('warehouse_worker');

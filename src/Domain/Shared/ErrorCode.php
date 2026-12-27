@@ -34,6 +34,7 @@ enum ErrorCode: string
     case LocationWrongType = 'LOCATION_WRONG_TYPE';
     case LocationStatusNotAllowed = 'LOCATION_STATUS_NOT_ALLOWED';
     case LocationNotUsable = 'LOCATION_NOT_USABLE';
+    case LocationHasOtherItem = 'LOCATION_HAS_OTHER_ITEM';
     case LocationNotFree = 'LOCATION_NOT_FREE';
     case WrongLocation = 'WRONG_LOCATION';
     case WrongItem = 'WRONG_ITEM';

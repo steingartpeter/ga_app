@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Domain\Stock;
 
+use App\Domain\Item\Item;
+use App\Domain\Item\ItemRepository;
 use App\Domain\Location\Location;
 use App\Domain\Location\LocationAssignmentRepository;
 use App\Domain\Location\LocationStatus;
@@ -18,6 +20,7 @@ final readonly class StockRules
         private StockLocks $locks,
         private StockRepository $stock,
         private LocationAssignmentRepository $assignments,
+        private ItemRepository $items,
     ) {
     }
 
@@ -68,16 +71,28 @@ final readonly class StockRules
     }
 
     /**
-     * Összerendelés nélküli hely (RECEIVING, NEW_PART, BLOCKED): egy tulajdonos több cikke is állhat rajta.
-     * A rendszerben üres helyet is foglalja más tulajdonos kint lévő vagy úton lévő áruja.
+     * Összerendelés nélküli hely (RECEIVING, NEW_PART, BLOCKED): egyszerre egyetlen cikk állhat rajta, bármelyik, a
+     * típusnál engedett állapotban (spec-01, 4.1). A rendszerben üres helyet is foglalja a más cikkhez tartozó nyitott
+     * feladat: az áru oda tart, onnan indul, vagy kivételes betárolás után fizikailag még ott áll. Emiatt az elindított
+     * feladat igazolása és lemondása sem akadhat el azon, hogy közben más cikk került a helyre.
      */
-    public function assertSharedTarget(Location $location, LocationType $type, int $ownerId): void
+    public function assertUnassignedTarget(Location $location, LocationType $type, Item $item): void
     {
-        $this->assertTarget($location, $type, $ownerId);
-        foreach ($this->locks->openTasksAt($location->id) as $task) {
-            if ($task->ownerId !== $ownerId) {
-                throw self::notUsable($location);
-            }
+        $this->assertTarget($location, $type, $item->ownerId);
+        $tasks = $this->locks->openTasksAt($location->id);
+        // Az összes feladat tulajdonosa előbb: más tulajdonos áruja nem nevezhető meg.
+        if (!array_all($tasks, static fn (TransferTask $task): bool => $task->ownerId === $item->ownerId)) {
+            throw self::notUsable($location);
+        }
+        $otherId = $this->stock->otherItemIdAt($location->id, $item->id)
+            ?? array_find($tasks, static fn (TransferTask $task): bool => $task->itemId !== $item->id)?->itemId;
+        if ($otherId !== null) {
+            $number = $this->items->find($otherId)?->itemNumber;
+            throw new ConflictException(
+                ErrorCode::LocationHasOtherItem,
+                "A(z) {$location->barcode} helyen már más cikk áll: {$number}. Válasszon másik helyet.",
+                ['location' => $location->barcode, 'item_number' => $number],
+            );
         }
     }
 

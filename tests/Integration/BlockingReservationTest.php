@@ -53,15 +53,6 @@ return static function (Suite $suite): void {
         });
     }
 
-    $suite->integration('Egy BLOCKED helyen egy tulajdonos több cikke is állhat (3.7)', static function (World $w) use ($block): void {
-        [$owner, $item] = $w->example();
-        $second = $w->stocked($owner, 'P-2', 'D', 5);
-        $w->do('warehouse_worker', 'confirmBlock', $w->run($block($w, 5))->taskId, 'Z');
-        $task = $w->do('trouble_shooter', 'startBlock', 'D', 'P-2', StockStatus::Available, 2, 'Z', StockStatus::OnHold);
-        $w->do('warehouse_worker', 'confirmBlock', $task->taskId, 'Z');
-        Assert::same([[5, 0], [2, 0]], [$w->stock($item, 'Z', 'DAMAGED'), $w->stock($second, 'Z', 'ON_HOLD')]);
-    });
-
     $suite->integration('Zárolás lemondása visszaadja a foglalást, mozgás nélkül', static function (World $w) use ($block): void {
         [, $item] = $w->example();
         $operations = $w->count('stock_operations');

@@ -112,7 +112,7 @@ A folyamat sorrendje **[K]**, a részletszabályok **[J]**.
 **Az R hely védelme.** A 2. lépés után az R a rendszerben kiürülhet, fizikailag viszont még ott áll az áru. Ha más tulajdonos áruja kerülne oda, a készletek összekeverednének. Ezért:
 
 - az áthelyezési feladat tárolja a kint lévő mennyiséget és annak helyét (60 db, R);
-- a feladat lezárásáig R-re csak ugyanaz a tulajdonos vehet át árut;
+- a feladat lezárásáig R-re csak ugyanennek a cikknek az áruja vehető át (4.1);
 - a dolgozó képernyője mindkét felvételi helyet mutatja: „A: 40 db, R: 60 db”.
 
 A jelzés könyvelés nélkül visszavonható, ha az áru mégis elfér, például a polc átrendezése után. A visszavonás a cikk mozgásait is feloldja.
@@ -208,7 +208,7 @@ A végső védelem a két egyedi kulcs a `location_assignments` táblán **[K]**
 ### 3.7 Sérült és zárolt áru
 
 **[K]** Az „egy cikk, egy hely” szabály a standard tárhelyre vonatkozik, a `BLOCKED` helytípus ettől külön áll.
-**[J]** A `BLOCKED` hely nem kap összerendelést, ezért nem számít második standard helynek. Egy `BLOCKED` helyen egy tulajdonos több cikke is állhat, két tulajdonosé soha.
+**[J]** A `BLOCKED` hely nem kap összerendelést, ezért nem számít második standard helynek. Egy `BLOCKED` helyen is egyszerre egy tulajdonos egyetlen cikke állhat (4.1).
 
 | Lépés | Mozgás | Készlethatás |
 |---|---|---|
@@ -238,7 +238,7 @@ A folyamat **[K]**, a részletszabályok **[J]**. Minden olyan cikkre érvényes
 - A méretek a 3. lépés előtt kötelezők: egész milliméter és gramm, nullánál nagyobb érték. A rendszer a méretből nem ajánl helyet és nem számol férőhelyet; a tárhelyek méretét nem tartjuk nyilván.
 - A 3. lépés az adott `NEW_PART` helyen álló teljes mennyiséget viszi. Ha a cikkből másik `NEW_PART` helyen is van, az utána szabályos betárolással a már kijelölt helyre kerül.
 - Ha a kijelölésig újabb szállítmány érkezik a cikkből, az is `NEW_PART` helyre megy.
-- `NEW_PART` helyen álló készlet nem foglalható. Egy helyen egy tulajdonos több cikke állhat, két tulajdonosé soha.
+- `NEW_PART` helyen álló készlet nem foglalható. Egy helyen egyszerre egyetlen cikk állhat (4.1).
 - Ha nincs megfelelő szabad hely, az áru a `NEW_PART` helyen marad.
 - Az itt észlelt sérült áru zárolható, `NEW_PART` → `BLOCKED` mozgással.
 - `ON_HOLD` és `DAMAGED` áru nem kerül `NEW_PART` helyre, arra a 3.7 érvényes.
@@ -251,11 +251,20 @@ Az állapotok és nevek **[J]**; a tárhelytípusok **[K]**.
 
 | Típus | Összerendelés | Tartalom | Foglalható, szedhető |
 |---|---|---|---|
-| `RECEIVING` | nincs | Egy tulajdonos, több cikk, bármely állapot | nem |
-| `NEW_PART` **[K]** | nincs | Egy tulajdonos, több, standard hely nélküli cikk, csak `AVAILABLE` | nem |
+| `RECEIVING` | nincs | Egy cikk, bármely állapot | nem |
+| `NEW_PART` **[K]** | nincs | Egy, standard hely nélküli cikk, csak `AVAILABLE` | nem |
 | `STORAGE` | egy cikk | Egy cikk, csak `AVAILABLE` | igen |
 | `PACKING`, `SHIPPING` | nincs | Egy tulajdonos, több cikk | nem |
-| `BLOCKED` | nincs | Egy tulajdonos, több cikk, `DAMAGED` vagy `ON_HOLD` | nem |
+| `BLOCKED` | nincs | Egy cikk, `DAMAGED` vagy `ON_HOLD` | nem |
+
+**[K, 2026-12-27] Egy raktárhelyen egyszerre csak egy cikkszám készlete lehet.** A szabály:
+
+- a `RECEIVING`, a `NEW_PART` és a `BLOCKED` helyre ugyanúgy érvényes, mint a standard tárhelyre; ezeknél nincs tartós összerendelés, a kiürült hely bármely cikkhez újra használható;
+- ugyanannak a cikknek az ép, sérült és visszatartott darabjai állhatnak egy helyen, ha a hely típusa engedi;
+- foglalt a hely akkor is, ha nyitott feladat miatt más cikk áruja oda tart, onnan indul, vagy fizikailag még ott áll;
+- a `PACKING` és a `SHIPPING` hely szabályát a csomagolási modul specifikációja dönti el, mert egy rendelésnek több cikke lehet.
+
+Más cikk áruja esetén a válasz `LOCATION_HAS_OTHER_ITEM`, a helyen álló cikk megnevezésével; más tulajdonos árujánál továbbra is `LOCATION_NOT_USABLE`, megnevezés nélkül.
 
 ### 4.2 Átmenetek
 

@@ -253,11 +253,14 @@ return static function (Suite $suite): void {
         $b = $login($w, 'warehouse_worker');
         $scan = static fn (string $code): Response => $b->get("/api/packages/{$package}/item?code=" . rawurlencode($code));
 
+        // Egy helyen egy cikk állhat, ezért a P-B és az elutasítandó kódok külön helyre mennek.
+        $w->location('R2', 'RECEIVING');
+        $w->location('R3', 'RECEIVING');
         // A 222 a P-B vonalkódja és egy a kolliban nem szereplő cikk száma: a kolli cikke a nyertes.
         foreach (['P-A' => $a, 'p-a' => $a, '111' => $a, ' 111 ' => $a, '222' => $b1] as $code => $item) {
             $code = (string) $code;
             Assert::same($item, Browser::data($scan($code))['item_id'], $code);
-            Assert::same($item, Browser::data($write($b, "/api/packages/{$package}/receipts", $receipt($code, 1)))['item_id'], $code);
+            Assert::same($item, Browser::data($write($b, "/api/packages/{$package}/receipts", $receipt($code, 1, ['location' => $item === $a ? 'R' : 'R2'])))['item_id'], $code);
         }
         $shown = Browser::data($scan('P-A'));
         Assert::same([2, 7, 4], [$shown['line_count'], $shown['expected_quantity'], $shown['received_quantity']]);
@@ -272,7 +275,7 @@ return static function (Suite $suite): void {
         ];
         foreach ($refused as $code => [$error, $details]) {
             $read = Browser::error($scan((string) $code), 409, $error);
-            $booking = Browser::error($write($b, "/api/packages/{$package}/receipts", $receipt((string) $code, 1)), 409, $error);
+            $booking = Browser::error($write($b, "/api/packages/{$package}/receipts", $receipt((string) $code, 1, ['location' => 'R3'])), 409, $error);
             Assert::same($details, $read['details'] ?? null, (string) $code);
             Assert::same([$booking['message'], $booking['details']['known_item'] ?? null], [$read['message'], $read['details']['known_item'] ?? null], (string) $code);
         }
@@ -286,20 +289,21 @@ return static function (Suite $suite): void {
         $w->location('R', 'RECEIVING');
         for ($i = 1; $i <= 12; $i++) {
             $lines[] = [$w->item($owner, "P-{$i}"), 2];
+            $w->location("R-{$i}", 'RECEIVING');
         }
         $package = $w->package($owner, $lines);
         $first = $login($w, 'warehouse_worker');
         for ($i = 1; $i <= 8; $i++) {
-            Browser::data($write($first, "/api/packages/{$package}/receipts", $receipt("P-{$i}", 2)));
+            Browser::data($write($first, "/api/packages/{$package}/receipts", $receipt("P-{$i}", 2, ['location' => "R-{$i}"])));
         }
         // A részben átvett tétel még nem kész.
-        Browser::data($write($first, "/api/packages/{$package}/receipts", $receipt('P-9', 1)));
+        Browser::data($write($first, "/api/packages/{$package}/receipts", $receipt('P-9', 1, ['location' => 'R-9'])));
         $second = $login($w, 'warehouse_manager');
         $shown = Browser::data($second->get("/api/packages/{$package}"));
         Assert::same([12, 8, 12], [$shown['line_count'], $shown['received_line_count'], count($shown['items'])]);
         $receipts = Browser::data($second->get("/api/packages/{$package}/receipts"))['receipts'];
         Assert::same([9, ['u.warehouse_worker neve']], [count($receipts), array_values(array_unique(array_column($receipts, 'received_by')))]);
-        Browser::data($write($second, "/api/packages/{$package}/receipts", $receipt('P-9', 1)));
+        Browser::data($write($second, "/api/packages/{$package}/receipts", $receipt('P-9', 1, ['location' => 'R-9'])));
         Assert::same(9, Browser::data($first->get("/api/packages/{$package}"))['received_line_count']);
     });
 
@@ -384,13 +388,14 @@ return static function (Suite $suite): void {
         $owner = $w->owner('T1');
         $items = [$w->item($owner, 'P-1'), $w->item($owner, 'P-2')];
         $w->location('R', 'RECEIVING');
+        $w->location('R2', 'RECEIVING');
         $w->location('A');
         $package = $w->package($owner, [[$items[0], 5], [$items[1], 5]]);
         $w->setItemStatus($items[1], 'DISCONTINUED');
         $b = $login($w, 'warehouse_worker');
         $url = "/api/packages/{$package}/receipts";
         Assert::same('DAMAGED', Browser::data($write($b, $url, $receipt('P-1', 2, ['status' => 'DAMAGED'])))['stock_status']);
-        Assert::same('ON_HOLD', Browser::data($write($b, $url, $receipt('P-2', 3)))['stock_status']);
+        Assert::same('ON_HOLD', Browser::data($write($b, $url, $receipt('P-2', 3, ['location' => 'R2'])))['stock_status']);
         $shown = Browser::data($b->get("/api/packages/{$package}"))['items'];
         Assert::same([[2, 2, 0], [3, 0, 3]], array_map(
             static fn (array $i): array => [$i['received_quantity'], $i['damaged_quantity'], $i['on_hold_quantity']],
@@ -405,6 +410,31 @@ return static function (Suite $suite): void {
         Browser::error($write($b, $url, $receipt('P-1', 1, ['location' => 'NINCS'])), 404, 'LOCATION_NOT_FOUND');
         Browser::error($write($b, $url, $receipt('P-1', 1, ['location' => 'A'])), 409, 'LOCATION_WRONG_TYPE');
         $w->assertUnchanged($before, 'Az elutasított készletre vétel változást hagyott');
+    });
+
+    $suite->integration('AC-155, AC-156 Más cikk helyére nem vehető át áru, a sérült darab a saját cikke mellé igen', static function (World $w) use ($login, $write, $receipt): void {
+        $owner = $w->owner('T1');
+        $items = [$w->item($owner, 'DEMO-100'), $w->item($owner, 'DEMO-200')];
+        $w->location('R', 'RECEIVING');
+        $w->location('R2', 'RECEIVING');
+        $w->location('N', 'NEW_PART');
+        $package = $w->package($owner, [[$items[0], 5], [$items[1], 5]]);
+        $b = $login($w, 'warehouse_worker');
+        $url = "/api/packages/{$package}/receipts";
+        Browser::data($write($b, $url, $receipt('DEMO-100', 3)));
+        $before = $w->snapshot();
+        $id = Call::newRequestId()->value;
+        $error = Browser::error($write($b, $url, $receipt('DEMO-200', 5), $id), 409, 'LOCATION_HAS_OTHER_ITEM');
+        Assert::same('A(z) R helyen már más cikk áll: DEMO-100. Válasszon másik helyet.', $error['message']);
+        Assert::same(['location' => 'R', 'item_number' => 'DEMO-100'], $error['details']);
+        $w->assertUnchanged($before, 'Az elutasított készletre vétel változást hagyott');
+
+        // Az elutasított kérés nem foglal azonosítót, másik helyre küldhető.
+        Browser::data($write($b, $url, $receipt('DEMO-200', 2, ['location' => 'R2']), $id));
+        Browser::data($write($b, $url, $receipt('DEMO-100', 2, ['status' => 'DAMAGED'])));
+        Assert::same([[3, 0], [2, 0]], [$w->stock($items[0], 'R'), $w->stock($items[0], 'R', 'DAMAGED')]);
+        $w->do('warehouse_worker', 'putAway', 'R2', 'DEMO-200', 2, 'N');
+        Browser::data($write($b, $url, $receipt('DEMO-100', 1, ['location' => 'R2', 'surplus_confirmed' => true])));
     });
 
     $suite->integration('AC-134 Befejezés: az eltérések előre láthatók, az eredmény tulajdonosonként', static function (World $w) use ($login, $write, $receipt, $extraPackage, $sharedNotice): void {
@@ -449,6 +479,7 @@ return static function (Suite $suite): void {
     $suite->integration('AC-127, AC-131 Kolli és tétel felvétele a jogosultnak, utána könyvelhető', static function (World $w) use ($login, $write, $receipt): void {
         $owner = $w->owner('T1');
         $w->location('R', 'RECEIVING');
+        $w->location('R2', 'RECEIVING');
         foreach (['P-1', 'P-2', 'P-3'] as $number) {
             $items[] = $w->item($owner, $number);
         }
@@ -477,7 +508,7 @@ return static function (Suite $suite): void {
         $shown = Browser::data($worker->get("/api/packages/{$new}"));
         Assert::same(['UNADVISED', 'EXPECTED', 'SZLA-1', null], [$shown['origin'], $shown['status'], $shown['invoice_number'], $shown['package_type']]);
         Browser::data($write($worker, "/api/shipments/{$shipment}/arrivals", ['package_number' => 'K-UJ']));
-        Browser::data($write($worker, "/api/packages/{$new}/receipts", $receipt('P-3', 1)));
+        Browser::data($write($worker, "/api/packages/{$new}/receipts", $receipt('P-3', 1, ['location' => 'R2'])));
     });
 
     $suite->integration('Ismeretlen áru: elhagyható kolli, hibás adat elutasítva, készlethatás nélkül', static function (World $w) use ($login, $write): void {
@@ -603,7 +634,7 @@ return static function (Suite $suite): void {
             $differences = $b->get("/api/shipments/{$shipment}/differences");
             Assert::same([$own], array_column(Browser::data($differences)['missing_packages'], 'id'));
             foreach ([json_encode([$list, $shown]), $differences->body] as $text) {
-                foreach (['T1', 'K-2', 'P-1'] as $hidden) {
+                foreach (['"T1"', 'T1 Kital', 'K-2', 'P-1'] as $hidden) {
                     Assert::notContains($hidden, $text);
                 }
             }
@@ -658,11 +689,12 @@ return static function (Suite $suite): void {
         $few = $measure();
         for ($i = 0; $i < 12; $i++) {
             $w->package($owner, [[$item, 1]], false);
+            $w->location("R-{$i}", 'RECEIVING');
             $extraPackage($w, $package, "K-X{$i}", [[$item, 2], [$item, 3]]);
             $w->sql("INSERT INTO inbound_lines (package_id, owner_id, item_id, origin, purchase_order_number, purchase_order_line, expected_quantity)
                 VALUES (?, ?, ?, 'ADVISED', '4500000003', ?, 1)", [$package, $owner, $w->item($owner, "P-X{$i}"), (string) $i]);
             $i % 2 === 0 && $w->do('warehouse_worker', 'arrivePackage', $shipment, "K-X{$i}");
-            $w->do('warehouse_worker', 'receive', $package, "P-X{$i}", 'R', 1);
+            $w->do('warehouse_worker', 'receive', $package, "P-X{$i}", "R-{$i}", 1);
         }
         Assert::same($few, $measure());
         Assert::true(max($few) <= 12, 'Túl sok lekérdezés: ' . json_encode($few));

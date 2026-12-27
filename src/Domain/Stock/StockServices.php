@@ -51,7 +51,7 @@ final readonly class StockServices
             new StockMovementService(
                 new RequestExecutor($transactions, new RequestRepository($pdo)),
                 $locks,
-                new StockRules($locks, $stock, $assignments),
+                new StockRules($locks, $stock, $assignments, $items),
                 new StockLedger($stock, new OperationRepository($pdo), $locations, $assignments),
                 $closureCheck,
                 $stock,

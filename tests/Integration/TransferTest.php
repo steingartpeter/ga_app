@@ -37,11 +37,12 @@ return static function (Suite $suite): void {
         $start($w);
         $owner = $w->ownerOf('A');
         $w->atNewPart($owner, $w->item($owner, 'P-2'), 'N', 5);
-        $w->receive($owner, $w->item($owner, 'P-3'), 'R', 5, StockStatus::Damaged);
+        $w->location('R2', 'RECEIVING');
+        $w->receive($owner, $w->item($owner, 'P-3'), 'R2', 5, StockStatus::Damaged);
         $other = $w->stocked($owner, 'P-4', 'D', 5);
         $w->refused(ErrorCode::LocationNotFree, $w->assignCall('N', 'P-2', 'B'));
         $w->refused(ErrorCode::LocationNotFree, $w->call('warehouse_manager', 'startTransfer', $other, 'B'));
-        $block = $w->do('trouble_shooter', 'startBlock', 'R', 'P-3', StockStatus::Damaged, 5, 'Z', StockStatus::Damaged);
+        $block = $w->do('trouble_shooter', 'startBlock', 'R2', 'P-3', StockStatus::Damaged, 5, 'Z', StockStatus::Damaged);
         $w->do('warehouse_worker', 'confirmBlock', $block->taskId, 'Z');
         $w->refused(
             ErrorCode::LocationWrongType,

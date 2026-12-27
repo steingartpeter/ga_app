@@ -148,7 +148,8 @@ final class Operations
             'átvétel befejezése' => self::entry('finishReceiving', self::DOCK_ROLES, static function (World $w) use ($arrived): Call {
                 $packageId = $arrived($w);
                 $w->do(self::WORKER, 'receive', $packageId, 'P-1', 'R', 6);
-                $w->do(self::WORKER, 'receive', $packageId, 'P-2', 'R', 4);
+                $w->location('R2', 'RECEIVING');
+                $w->do(self::WORKER, 'receive', $packageId, 'P-2', 'R2', 4);
 
                 return $w->call(self::WORKER, 'finishReceiving', $w->shipmentOf($packageId));
             }),

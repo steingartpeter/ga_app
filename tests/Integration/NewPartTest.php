@@ -117,8 +117,9 @@ return static function (Suite $suite): void {
     $suite->integration('Kijelölés csak NEW_PART helyről, szabad STORAGE helyre és nem kivezetett cikkre lehetséges', static function (World $w): void {
         [$owner, ] = $w->example();
         $item = $w->item($owner, 'P-2');
-        $w->receive($owner, $item, 'R', 5);
-        $w->refused(ErrorCode::LocationWrongType, $w->assignCall('R', 'P-2', 'B'));
+        $w->location('R2', 'RECEIVING');
+        $w->receive($owner, $item, 'R2', 5);
+        $w->refused(ErrorCode::LocationWrongType, $w->assignCall('R2', 'P-2', 'B'));
         $w->atNewPart($owner, $item, 'N', 5);
         $w->location('N2', 'NEW_PART');
         foreach (['A' => ErrorCode::LocationNotFree, 'N2' => ErrorCode::LocationWrongType, 'Z' => ErrorCode::LocationWrongType] as $target => $code) {
@@ -142,10 +143,9 @@ return static function (Suite $suite): void {
         $w->run($w->assignCall('N', 'P-1', 'L1'));
     });
 
-    $suite->integration('NEW_PART helyen egy tulajdonos több cikke állhat, két tulajdonosé nem (3.8)', static function (World $w): void {
+    $suite->integration('NEW_PART helyen két tulajdonos áruja nem állhat, és a másik nem derül ki (3.8)', static function (World $w): void {
         [$t1, $t2] = [$w->owner('T1'), $w->owner('T2')];
         $w->atNewPart($t1, $w->item($t1, 'P-1'), 'N', 1);
-        $w->atNewPart($t1, $w->item($t1, 'P-2'), 'N', 1);
         $w->location('R2', 'RECEIVING');
         $w->receive($t2, $w->item($t2, 'P-1'), 'R2', 1);
         $e = $w->refused(ErrorCode::LocationNotUsable, $w->call('warehouse_worker', 'putAway', 'R2', 'P-1', 1, 'N'));

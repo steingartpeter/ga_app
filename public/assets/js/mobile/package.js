@@ -13,7 +13,7 @@ const SET_ASIDE = {
 };
 
 let pack = null;
-/** Az igazolt lépések: a hely a következő tételnél is megmarad, a cikk nem. */
+/** Az igazolt lépések. Egy helyen egyszerre egy cikk állhat, ezért könyvelés után a hely is újra beolvasandó. */
 let place = null;
 let current = null;
 
@@ -99,8 +99,7 @@ function renderSteps() {
     [quantityField.element, statusField, confirmBar].forEach((element) => { element.hidden = !isCounting; });
     if (place !== null) {
         placeCard.replaceChildren(el('p', {}, 'Átvételi hely', el('strong', {}, place)), button('Másik hely', () => {
-            place = null;
-            locationField.clear();
+            clearPlace();
             nextStep();
         }));
     }
@@ -114,6 +113,11 @@ function renderSteps() {
                 nextStep();
             }));
     }
+}
+
+function clearPlace() {
+    place = null;
+    locationField.clear();
 }
 
 /** A „Sérült” választás sem maradhat meg a következő tételre. */
@@ -150,6 +154,7 @@ async function bookReceipt(receipt, item) {
     try {
         await scanner.run(async () => {
             const { data, prefix } = await book(`${PATH}/receipts`, receipt, label);
+            clearPlace();
             clearItem();
             await refresh();
             const aside = SET_ASIDE[data?.stock_status ?? recordedStatus(item, status)];
@@ -290,21 +295,37 @@ async function reportUnknown() {
 }
 
 /* Adatok */
+const FINISH = 'Átvétel befejezése';
 const summary = el('div');
+const shipmentButton = el('a', { class: 'button button-secondary' }, 'Vissza a szállítmányhoz');
+const finishButton = el('a', { class: 'button' }, FINISH);
+/* Többlet még érkezhet, ezért a könyvelés mezői a kész kollinál is megmaradnak. */
+const complete = el('div', { class: 'message message-success next-step' },
+    el('p', {}, 'A kolli minden sora kész.'), finishButton, shipmentButton);
 const closedNote = el('p', { class: 'message' });
 const unknownButton = button('Ismeretlen áru jelzése', () => showUnknown(''));
 const items = el('ul', { class: 'entries' });
 const receipts = el('ul', { class: 'entries' });
 const receiptsTitle = el('summary', {});
 const main = el('section', { class: 'screen' },
-    summary, closedNote, entry, unknownButton, el('h2', {}, 'Tételek'), items, el('details', {}, receiptsTitle, receipts));
+    summary, closedNote, complete, entry, unknownButton, el('h2', {}, 'Tételek'), items, el('details', {}, receiptsTitle, receipts));
 content.append(main, unknown);
 
 function render() {
     setTitle(`Kolli: ${pack.package_number}`);
     const left = pack.line_count - pack.received_line_count;
+    const shipmentPath = `/m/shipments/${pack.shipment_id}`;
+    const finishPath = `${shipmentPath}/finish`;
+    const canFinish = pack.notice_status === 'RECEIVING';
+    const isComplete = canFinish && pack.items.length > 0
+        && pack.items.every((item) => item.received_quantity > 0 && item.received_quantity >= item.expected_quantity);
+    complete.hidden = !isComplete;
+    shipmentButton.href = shipmentPath;
+    finishButton.href = finishPath;
     summary.replaceChildren(
-        backLink(`/m/shipments/${pack.shipment_id}`, `Szállítmány: ${pack.shipment_number}`),
+        el('nav', { class: 'step-links', 'aria-label': 'Továbblépés' },
+            backLink(shipmentPath, `Szállítmány: ${pack.shipment_number}`),
+            ...(canFinish && !isComplete ? [el('a', { class: 'touch-link', href: finishPath }, `${FINISH} ›`)] : [])),
         facts([
             ['Tulajdonos', pack.owner_name],
             ['Haladás', `${pack.line_count} sorból ${pack.received_line_count} kész${left > 0 ? `, ${left} hátravan` : ''}`],

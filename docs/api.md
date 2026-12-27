@@ -278,6 +278,8 @@ Mindegyik törzsében `request_id` is van; a siker státusza 200. A `…_NOT_FOU
 
 Nem avizált (`UNADVISED`) tételnél nincs `SURPLUS_NOT_CONFIRMED`: a felvétele már engedélyezés volt.
 
+A hely hibái: `LOCATION_NOT_FOUND` (404); `LOCATION_WRONG_TYPE`, `LOCATION_STATUS_NOT_ALLOWED`, `LOCATION_NOT_USABLE` (más tulajdonosé, megnevezés nélkül) és `LOCATION_HAS_OTHER_ITEM` (409). Az utóbbi szerint a helyen ugyanannak a tulajdonosnak más cikke áll, vagy nyitott feladat miatt annak van fenntartva; a `details.location` a hely, a `details.item_number` a másik cikk. A kód feloldása (ismeretlen cikk, `ITEM_AMBIGUOUS`) megelőzi a hely ellenőrzését, a kolli állapotáé, a kolliban nem szereplő ismert cikké és a többleté utána jön.
+
 A készletre vétel válasza készletművelet: `owner_id`, `item_id`, `quantity`, `location_id`, `operation_id`, `stock_status`, `receipt_id` és a többi mező `null` értékkel. A `stock_status` a tényleges állapot: `ON_HOLD` esetén az áru visszatartott, akkor is, ha épként könyvelték.
 
 A többi válasza: `{"shipment_id": 5, "notices": [{"id": 9, "status": "RECEIVING"}], "package_ids": [21], "line_id": null, "unknown_goods_id": null}`; a `notices` a művelet utáni állapot.

@@ -59,8 +59,8 @@ const addButton = button('Kolli felvétele', () => showAddition(''));
 const list = el('ul', { class: 'menu-cards' });
 const finishLink = el('a', { class: 'button button-main', href: `/m/shipments/${recordId}/finish` }, 'Átvétel befejezése');
 const overview = el('section', { class: 'screen' },
-    backLink('/m/receiving', 'Szállítmányok'), closedNote, packageField.element, summary, el('h2', {}, 'Kollik'), list, addButton,
-    finishLink);
+    backLink('/m/receiving', 'Szállítmányok'), closedNote, packageField.element, finishLink, summary,
+    el('h2', {}, 'Kollik'), list, addButton);
 
 function render() {
     setTitle(`Szállítmány: ${shipment.shipment_number}`);

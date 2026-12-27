@@ -64,6 +64,20 @@ final class StockRepository extends Repository
         ) !== null;
     }
 
+    /**
+     * Más cikk készlete a helyen; a nullás sor nem számít. Zárolás nélkül olvas: a hívó a tárhelyet már zárolta, és
+     * készletsort csak annak zárja alatt lehet írni. A cikk zárolása után újabb készletsor zárolása a kötelező sorrendet
+     * sértené.
+     */
+    public function otherItemIdAt(int $locationId, int $itemId): ?int
+    {
+        return $this->ids(
+            'SELECT item_id FROM stock WHERE location_id = :location_id AND item_id <> :item_id AND quantity > 0
+             ORDER BY item_id LIMIT 1',
+            ['location_id' => $locationId, 'item_id' => $itemId],
+        )[0] ?? null;
+    }
+
     /** Még nem létező célsort a FOR UPDATE nem zárolna, ezért a hozzáadás egyetlen utasítás. */
     public function add(
         int $ownerId,

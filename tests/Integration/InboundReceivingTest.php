@@ -117,8 +117,12 @@ return static function (Suite $suite): void {
 
     $suite->integration('AC-83 12 soros kolli: 8 átvett sor, haladás 8/12, az áru betárolható, a többi később jön', static function (World $w) use ($package, $receive, $finish, $item): void {
         [, $id] = $package($w, array_fill(0, 12, 3));
+        // Egy helyen egy cikk állhat, ezért minden tétel külön helyre kerül.
+        for ($line = 1; $line <= 12; $line++) {
+            $w->location("DOKK-{$line}", 'RECEIVING');
+        }
         for ($line = 1; $line <= 8; $line++) {
-            $w->run($receive($w, $id, 3, code: "P-{$line}"));
+            $w->run($receive($w, $id, 3, "DOKK-{$line}", "P-{$line}"));
         }
         $overview = $w->services->inbound->overview;
         $progress = static function () use ($w, $overview, $id): array {
@@ -129,10 +133,10 @@ return static function (Suite $suite): void {
         Assert::same([8, 12], $progress());
         Assert::same(8, $w->count('stock_operations', "movement_type = 'RECEIPT'"));
         $w->location('N', 'NEW_PART');
-        $w->do('warehouse_worker', 'putAway', 'R1', 'P-1', 3, 'N');
+        $w->do('warehouse_worker', 'putAway', 'DOKK-1', 'P-1', 3, 'N');
         Assert::same([3, 0], $w->stock($item($w, 'P-1'), 'N'));
         for ($line = 9; $line <= 12; $line++) {
-            $w->run($receive($w, $id, 3, code: "P-{$line}"));
+            $w->run($receive($w, $id, 3, "DOKK-{$line}", "P-{$line}"));
         }
         Assert::same([12, 12], $progress());
         Assert::same('CLOSED', $finish($w, $id));
@@ -271,14 +275,15 @@ return static function (Suite $suite): void {
 
         $both = $w->package($owner, [[$item($w, 'P-1'), 2], [$item($w, 'P-5'), 2]]);
         $w->refused(ErrorCode::ItemAmbiguous, $receive($w, $both, 1));
-        $w->run($receive($w, $both, 1, code: 'P-5'));
+        $w->run($receive($w, $both, 1, 'R2', 'P-5'));
 
         $w->item($owner, 'P-6');
         $neither = $w->package($owner, [[$item($w, 'P-6'), 2]]);
-        $e = $w->refused(ErrorCode::ItemNotOnNotice, $receive($w, $neither, 1));
+        $w->location('R3', 'RECEIVING');
+        $e = $w->refused(ErrorCode::ItemNotOnNotice, $receive($w, $neither, 1, 'R3'));
         Assert::same(['known_item' => true], $e->details);
         $w->item($w->owner('T2'), 'IDEGEN');
-        $e = $w->refused(ErrorCode::ItemNotOnNotice, $receive($w, $neither, 1, code: 'IDEGEN'));
+        $e = $w->refused(ErrorCode::ItemNotOnNotice, $receive($w, $neither, 1, 'R3', 'IDEGEN'));
         Assert::same(['known_item' => false], $e->details);
     });
 
@@ -468,7 +473,7 @@ return static function (Suite $suite): void {
             $w->run($receive($w, $id, 100));
             $w->item($owner, 'P-9');
             $w->do('trouble_shooter', 'addLine', $id, 'P-9');
-            $w->run($correct($w, $w->run($receive($w, $id, 3, code: 'P-9'))->receiptId, 0));
+            $w->run($correct($w, $w->run($receive($w, $id, 3, 'R2', 'P-9'))->receiptId, 0));
 
             return $id;
         }, 1, 0],
@@ -492,7 +497,7 @@ return static function (Suite $suite): void {
             $w->do('warehouse_manager', 'reopen', $notice);
             $w->item($w->ownerId('T1'), 'P-10');
             $w->do('trouble_shooter', 'addLine', $id, 'P-10');
-            $w->run($receive($w, $id, 2, code: 'P-10'));
+            $w->run($receive($w, $id, 2, 'R2', 'P-10'));
             Assert::same('DISCREPANCY', $finish($w, $id));
             $w->do('warehouse_manager', 'closeDiscrepancy', $notice, 'Tisztázva');
             Assert::same(['CLOSED', 1], [$w->noticeStatus($notice), $w->count('outbox_messages', "reference_id = {$notice}")]);

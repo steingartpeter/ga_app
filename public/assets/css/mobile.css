@@ -70,6 +70,8 @@ main {
 .menu-card-idle { border-left-color: var(--color-control); }
 .menu-card-idle:hover { border-color: var(--color-line); border-left-color: var(--color-control); }
 .menu-cards button { width: 100%; margin-top: var(--space-2); }
+.step-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--space-4); }
+.next-step { display: grid; gap: var(--space-3); }
 .chosen { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--color-line); border-left: 6px solid var(--color-ok); background: var(--color-surface); }
 .chosen strong { display: block; font-size: 1.25rem; }
 .chosen p { grid-column: 1; margin: 0; }

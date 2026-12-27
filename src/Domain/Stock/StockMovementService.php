@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Stock;
 
 use App\Core\RetryTransaction;
+use App\Domain\Item\Item;
 use App\Domain\Item\ItemRepository;
 use App\Domain\Item\ItemStatus;
 use App\Domain\Location\Location;
@@ -119,7 +120,7 @@ final readonly class StockMovementService
             $this->locks->stock($ownerId, [$itemId], [$location->id]);
             $context = $this->locks->items($ownerId, [$itemId])[$itemId];
             $this->assertOwnerActive($ownerId);
-            $this->rules->assertSharedTarget($location, LocationType::Receiving, $ownerId);
+            $this->rules->assertUnassignedTarget($location, LocationType::Receiving, $context->item);
             $advised = $this->inbound->lockForReceipt($packageId, $itemId, $quantity, $surplusConfirmed);
 
             $unexpected = $context->item->status === ItemStatus::Discontinued
@@ -890,7 +891,7 @@ final readonly class StockMovementService
             $sourceBarcode,
             $receivingBarcode,
         ): OperationResult {
-            [$task, $locked] = $this->lockOpenTask($actor, $taskId, [TaskType::Full]);
+            [$task, $locked, $context] = $this->lockOpenTask($actor, $taskId, [TaskType::Full]);
             $source = $locked[$task->sourceLocationId];
             if ($task->status === TaskStatus::InProgress) {
                 $this->rules->assertScanned($source, $sourceBarcode ?? '');
@@ -902,7 +903,7 @@ final readonly class StockMovementService
 
             $operationId = null;
             if ($task->noFitReportId !== null) {
-                $operationId = $this->reversePutaway($request, $actor, $task, $source, $locked);
+                $operationId = $this->reversePutaway($request, $actor, $task, $context->item, $source, $locked);
             }
             $this->tasks->cancel($taskId, $actor->userId);
             if ($task->noFitReportId !== null) {
@@ -978,7 +979,7 @@ final readonly class StockMovementService
 
             $this->rules->assertMovable($context);
             $this->rules->assertSource($source);
-            $this->rules->assertSharedTarget($target, LocationType::Blocked, $ownerId);
+            $this->rules->assertUnassignedTarget($target, LocationType::Blocked, $context->item);
             $row = $this->rules->assertFreeQuantity(
                 $this->stock->lockByKey($ownerId, $itemId, $source->id, $sourceStatus),
                 $quantity,
@@ -1011,7 +1012,7 @@ final readonly class StockMovementService
             $this->rules->assertScanned($target, $blockedBarcode);
             $this->rules->assertMovable($context);
             $this->rules->assertSource($locked[$task->sourceLocationId]);
-            $this->rules->assertSharedTarget($target, LocationType::Blocked, $task->ownerId);
+            $this->rules->assertUnassignedTarget($target, LocationType::Blocked, $context->item);
 
             return $this->completeReservedTask($request, $actor, $task, $target, MovementType::Block);
         });
@@ -1558,7 +1559,7 @@ final readonly class StockMovementService
         $ownerId = $context->item->ownerId;
         $standardId = $context->assignment?->locationId;
         if ($standardId === null) {
-            $this->rules->assertSharedTarget($target, LocationType::NewPart, $ownerId);
+            $this->rules->assertUnassignedTarget($target, LocationType::NewPart, $context->item);
 
             return;
         }
@@ -1618,13 +1619,14 @@ final readonly class StockMovementService
         int $request,
         Actor $actor,
         TransferTask $task,
+        Item $item,
         Location $source,
         array $locked,
     ): int {
         $quantity = $task->outstandingQuantity ?? throw new LogicException('Hiányzik a kint lévő mennyiség.');
         $receiving = $locked[$task->outstandingLocationId];
         $this->rules->assertSource($source, lockedAllowed: true);
-        $this->rules->assertSharedTarget($receiving, LocationType::Receiving, $task->ownerId);
+        $this->rules->assertUnassignedTarget($receiving, LocationType::Receiving, $item);
 
         $row = $this->taskStockRow($task);
         if ($row->free() < $quantity) {

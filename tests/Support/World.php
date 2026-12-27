@@ -594,6 +594,16 @@ final class World
         $empty('NEW_PART készlet csak szabad vagy zárolásra lefoglalt AVAILABLE lehet', <<<'SQL'
             SELECT id FROM stock WHERE location_type = 'NEW_PART' AND (stock_status <> 'AVAILABLE' OR quantity = 0)
             SQL);
+        $empty('átvételi, új cikk és zárolt helyen egyszerre egy cikk áll, a nyitott feladatok áruját is számolva', <<<'SQL'
+            SELECT l.barcode FROM locations l JOIN (
+                SELECT location_id, item_id FROM stock WHERE quantity > 0
+                UNION SELECT source_location_id, item_id FROM transfer_tasks WHERE status IN ('PENDING', 'IN_PROGRESS')
+                UNION SELECT target_location_id, item_id FROM transfer_tasks WHERE status IN ('PENDING', 'IN_PROGRESS')
+                UNION SELECT outstanding_location_id, item_id FROM transfer_tasks
+                      WHERE status IN ('PENDING', 'IN_PROGRESS') AND outstanding_location_id IS NOT NULL
+            ) u ON u.location_id = l.id
+            WHERE l.type IN ('RECEIVING', 'NEW_PART', 'BLOCKED') GROUP BY l.id, l.barcode HAVING COUNT(DISTINCT u.item_id) > 1
+            SQL);
         $empty('minden véglegesített kérésnek van eredménye', 'SELECT id FROM processed_requests WHERE response IS NULL');
         $this->assertInbound($empty);
         $this->assertReservations();

@@ -121,6 +121,7 @@ A kiszolgáló magyar üzenete jelenik meg. Az alábbiaknál a felületnek kül�
 | `ITEM_AMBIGUOUS` | M3, M5, M7 | Megáll, könyvelés nincs; a törzsadatot javítani kell |
 | `SURPLUS_NOT_CONFIRMED` | M3 | Megerősítő ablak a várt, az eddig átvett és az új összes darabbal |
 | `LOCATION_NOT_FOUND`, `LOCATION_WRONG_TYPE`, `LOCATION_NOT_USABLE`, `LOCATION_STATUS_NOT_ALLOWED` | Minden helymező | Fókusz a helymezőn, más tulajdonos megnevezése nélkül |
+| `LOCATION_HAS_OTHER_ITEM` | M3, M5, M8 | „A helyen már más cikk áll: DEMO-100. Válasszon másik helyet.” Fókusz a helymezőn, a többi adat megmarad |
 | `WRONG_LOCATION` | M5, M8 | A várt hely nagy betűvel; a többi adat megmarad |
 | `INSUFFICIENT_STOCK` | M5, M7 | A friss szabad mennyiség betöltése, fókusz a darabszámon |
 | `ITEM_HAS_NO_FIT_REPORT`, `ITEM_IN_TRANSFER` | M5, M7 | „A cikk mozgása szünetel”, az ok és az érintett jelzés vagy feladat |
@@ -147,7 +148,7 @@ A mezők és a sorrend a `spec-01` 3.2, 3.3, 3.8 és a `spec-02` 3.4–3.5 szaka
 3. Átvett kolli megérintése megnyitja az M3 képernyőt. A várt kolli nem nyitható meg készletre vételhez.
 4. **Átvétel visszavonása:** az átvett, könyvelés nélküli kollinál, megerősítéssel. Az utolsó kollinál a szöveg: „Ez az egyetlen átvett kolli. A visszavonás után a szállítmány újra várt állapotú lehet.” Az eredményt a kiszolgáló válasza adja, mert nyitott ismeretlenáru-jelzés vagy befejezett avizó mellett az állapot nem áll vissza.
 5. **Kolli felvétele** `inbound.authorize` joggal: tulajdonos (a szállítmány avizói közül), kolliazonosító, cikkek, elhagyható számlaszám. A felvett kollit ezután be is kell olvasni.
-6. „Átvétel befejezése” gomb: M4.
+6. „Átvétel befejezése” gomb: M4. A kollilista fölött áll, görgetés nélkül látszik, amint van átvett kolli **[K]**.
 
 ### 4.3 M3 – Készletre vétel
 
@@ -155,17 +156,18 @@ A mezők és a sorrend a `spec-01` 3.2, 3.3, 3.8 és a `spec-02` 3.4–3.5 szaka
 
 | Mező | Szabály |
 |---|---|
-| Átvételi hely | Szkennelt. A kolli következő tételénél megmarad, „Másik hely” gombbal cserélhető |
+| Átvételi hely | Szkennelt. Egy helyen egyszerre egy cikk állhat **[K]**, ezért minden könyvelés után újra kell olvasni |
 | Cikk | Szkennelt. A kiszolgáló a kolli cikkei között oldja fel; utána látszik a cikkszám, a megnevezés, a várt és az eddig átvett darab. Több beszerzési tétel összesítve jelenik meg |
 | Darabszám | Üresen indul, a várt mennyiség nem előtöltött, mert a dolgozónak számolnia kell |
 | Állapot | „Ép” az alapérték, „Sérült” választható. Vegyes áru két könyvelés |
 
-- Fő gomb: „Készletre vétel”. Siker után a cikkmező üres és aktív, a hely marad.
+- Fő gomb: „Készletre vétel”. Siker után a hely és a cikk is üres, az átvételi hely mezője aktív.
 - **Többlet:** „A várt mennyiség 100 db, ezzel 105 db lenne. Számolja újra. Valóban ennyi érkezett?” Gombok: „Vissza a darabszámhoz” (alapértelmezett fókusz) és „Megerősítem a többletet”.
 - **Hiány:** nincs teendő, a befejezéskor derül ki.
 - **Visszatartott áru:** ha a válasz állapota visszatartott, kiemelt üzenet jelzi: „Az áru visszatartott, nem tárolható be. Tegye félre.” Sérült árunál hasonló szöveg jelenik meg.
 - **Ismeretlen áru jelzése:** leírás és darabszám. „Jelzés rögzítve. Az árut elkülönítve tegye le.” Készlethatás nincs.
 - **Tétel felvétele** `inbound.authorize` joggal: a beolvasott, ismert cikk nulla várt mennyiséggel kerül a kollira, utána könyvelhető.
+- **Továbblépés:** az „Átvétel befejezése” gomb a kolli képernyőjén is elérhető **[K]**. Ha a kolli minden sora kész, a felület ezt kiírja, és felkínálja a vissza a szállítmányhoz és a befejezés lépést.
 - **Könyvelések:** a kolli átvételei időponttal, mennyiséggel, hellyel és a dolgozó nevével. Téves darabszámnál a dolgozó a jogosultnak szól, a javítás az I2 képernyőn történik.
 
 ### 4.4 M4 – Átvétel befejezése
@@ -401,6 +403,9 @@ Minden új lekérdezés a munkamenet tulajdonosi szűrőjével fut **[K]**.
 
 - **AC-150** Adott egy cikk a standard helyén és maradék a `NEW_PART` helyen. Amikor a `trouble_shooter` áthelyezést indít egy szabad helyre, a dolgozó pedig igazolja, akkor a maradék az új helyre betárolható; más szerepkör indítási kérése 403.
 - **AC-151** Adott egy beszerző. Amikor a saját tulajdonosához vesz fel cikket, akkor a cikkszám nagybetűs alakban jön létre; idegen tulajdonosnál 404, foglalt cikkszámnál a mezőnél megjelenő hiba a válasz.
+- **AC-155** Adott az R-01 hely, amelyen egy tulajdonos DEMO-100 cikke áll. Amikor ugyanannak a tulajdonosnak a DEMO-200 cikkét könyvelnék oda, átvétellel, betárolással `NEW_PART` helyre vagy zárolással, akkor a kérés elutasítva, nincs könyvelés, és a válasz megnevezi a DEMO-100 cikket. Két egyidejű kérésnél is legfeljebb egy cikk kerül a helyre.
+- **AC-156** Adott az AC-155 helye. Amikor a DEMO-100 sérült darabjait könyvelik oda, akkor sikeres; amikor a hely kiürült, akkor más cikk is oda könyvelhető.
+- **AC-157** Adott egy szállítmány legalább egy átvett kollival. Amikor a dolgozó a szállítmány vagy a kolli képernyőjét megnyitja, akkor az „Átvétel befejezése” gomb elérhető; a szállítmánynál 360×740 képponton görgetés nélkül látszik.
 - **AC-152** Adott a betárolás képernyője. Amikor a helyes célhelyet beolvassák, akkor gombnyomás nélkül egy könyvelés készül.
 - **AC-153** Adott egy végre nem hajtott, függő készletre vétel. Amikor a dolgozó a „Nem ismétlem meg” gombot választja, akkor nincs könyvelés, és az eredeti kérés későbbi beérkezése sem könyvel; más felhasználó kérése nem vonható vissza.
 - **AC-154** Adott a függő kérés ablaka. Amikor vonalkódot olvasnak be, akkor egyik gombja sem nyomódik meg.
