@@ -25,9 +25,12 @@ set_error_handler(static function (int $level, string $message, string $file, in
 $request = Request::fromGlobals();
 $logger = null;
 try {
-    $config = require __DIR__ . '/../config/config.php';
-    $logger = new Logger("{$config['storage_root']}/logs", 'web');
-    $response = HttpServices::create(Database::connect($config['database']['app']), $config)->kernel->handle($request);
+    $response = HttpServices::assets()->respond($request);
+    if ($response === null) {
+        $config = require __DIR__ . '/../config/config.php';
+        $logger = new Logger("{$config['storage_root']}/logs", 'web');
+        $response = HttpServices::create(Database::connect($config['database']['app']), $config)->kernel->handle($request);
+    }
 } catch (Throwable $e) {
     // Hiányzó beállítás vagy el nem érhető adatbázis.
     $response = HttpServices::errors($logger)->respond($request, $e)->secured();

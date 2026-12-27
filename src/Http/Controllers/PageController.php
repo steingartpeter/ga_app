@@ -51,6 +51,11 @@ final readonly class PageController
     {
         return $this->show($context, 'desktop/users', 'Felhasználók', [
             'list' => UserController::listFrom($this->overview, $context->user()->actor, $context->request),
+            'filter' => [
+                'q' => $context->request->queryString('q'),
+                'status' => $context->request->queryString('status'),
+            ],
+            'options' => $this->overview->options($context->user()->actor),
         ]);
     }
 
@@ -58,6 +63,7 @@ final readonly class PageController
     {
         return $this->show($context, 'desktop/user', 'Felhasználó', [
             'account' => $this->overview->user($context->user()->actor, $context->parameters['id']),
+            'options' => $this->overview->options($context->user()->actor),
         ]);
     }
 

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Core\Access;
+use App\Core\Assets;
 use App\Core\HttpError;
 use App\Core\IpAddress;
 use App\Core\Request;
@@ -128,6 +129,81 @@ return static function (Suite $suite): void {
         foreach ($passwords as $password) {
             Assert::true(preg_match('/\A[2-9a-hjkmnp-z]{4}(-[2-9a-hjkmnp-z]{4}){3}\z/', $password) === 1, $password);
         }
+    });
+
+    $suite->unit('Az assetek címe a tartalommal együtt változik, és a mappából nem vezet ki', static function (): void {
+        $root = sys_get_temp_dir() . '/ga_app_assets_' . bin2hex(random_bytes(6));
+        mkdir("{$root}/js", recursive: true);
+        try {
+            file_put_contents("{$root}/js/a.js", 'egy');
+            file_put_contents("{$root}/titok.php", 'titok');
+            $assets = new Assets($root);
+            $get = static fn (string $path, string $method = 'GET'): ?Response => $assets->respond(new Request($method, $path));
+            $old = $assets->url('js/a.js');
+            Assert::same(['egy', 'public, max-age=31536000, immutable'], [$get($old)->body, $get($old)->headers['Cache-Control']]);
+            // Másik fájl változása is új címet ad, mert a modulok egymást importálják.
+            file_put_contents("{$root}/js/b.js", 'ketto');
+            Assert::true($assets->url('js/a.js') !== $old, 'A cím nem változott.');
+            Assert::same(['egy', 'no-store'], [$get($old)->body, $get($old)->headers['Cache-Control']]);
+            $folder = dirname($old, 2);
+            foreach (['/titok.php', '/js/nincs.js', '/js', '/js/../titok.php', '/../titok.php', '/js/a.js/', "/js/a.js\n", '//js/a.js', '/js/a.js%00'] as $path) {
+                Assert::same(null, $get($folder . $path), $path);
+            }
+            Assert::same(null, $get($old, 'POST'));
+            Assert::true(preg_match('~\A/assets/css/a\.css\?v=[0-9a-f]{16}\z~', $assets->url('css/a.css')) === 1, 'A stílus címe hibás.');
+        } finally {
+            array_map(unlink(...), [...glob("{$root}/js/*"), "{$root}/titok.php"]);
+            array_map(rmdir(...), ["{$root}/js", $root]);
+        }
+    });
+
+    $suite->unit('A felület moduljai: létező importok, tiltott böngészőfunkciók nélkül', static function (): void {
+        $root = __DIR__ . '/../../public/assets';
+        $modules = [];
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator("{$root}/js", FilesystemIterator::SKIP_DOTS)) as $file) {
+            Assert::same('js', $file->getExtension(), $file->getFilename());
+            $modules[] = $file->getPathname();
+        }
+        Assert::true(count($modules) > 10, 'Hiányzó modulok.');
+        foreach ($modules as $module) {
+            $code = file_get_contents($module);
+            $name = basename(dirname($module)) . '/' . basename($module);
+            Assert::true(preg_match(
+                '/innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|setHTML|srcdoc|document\.write|\beval\b|\bFunction\s*\('
+                . '|set(?:Timeout|Interval)\s*\(\s*["\'`]|javascript:|data:text|localStorage|sessionStorage|indexedDB|document\.cookie'
+                . '|console\.|\.style\b|cssText|["\'`]style["\'`]|["\'`]on[a-z]+["\'`]\s*[,:]|https?:|XMLHttpRequest|sendBeacon|WebSocket|EventSource/i',
+                $code,
+                $match,
+            ) === 0, "{$name}: " . ($match[0] ?? ''));
+            preg_match_all("/from '([^']+)'/", $code, $imports);
+            foreach ($imports[1] as $import) {
+                Assert::true(is_file(dirname($module) . "/{$import}"), "{$name}: hiányzó import: {$import}");
+            }
+            // Egyetlen kapu: kérés csak a core/api.js modulból indulhat.
+            Assert::true($name === 'core/api.js' || !str_contains($code, 'fetch('), "{$name}: közvetlen kérés");
+        }
+        foreach (glob("{$root}/css/*.css") as $sheet) {
+            preg_match_all('/url\("([^"]+)"\)/', file_get_contents($sheet), $urls);
+            foreach ($urls[1] as $url) {
+                Assert::true(is_file(dirname($sheet) . "/{$url}"), basename($sheet) . ": hiányzó fájl: {$url}");
+            }
+        }
+    });
+
+    $suite->unit('Minden sablon szigorú típusellenőrzéssel fut', static function (): void {
+        $checked = 0;
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(__DIR__ . '/../../views', FilesystemIterator::SKIP_DOTS)) as $file) {
+            Assert::true(preg_match('/\A<\?php\s+declare\(strict_types=1\);/', file_get_contents($file->getPathname())) === 1, $file->getFilename());
+            $checked++;
+        }
+        Assert::true($checked >= 16, 'Hiányzó sablonok.');
+    });
+
+    $suite->unit('Az időpontok budapesti idő szerint jelennek meg', static function (): void {
+        require_once __DIR__ . '/../../src/Core/functions.php';
+        Assert::contains('9:15', local_time('2026-12-27T08:15:00Z'));
+        Assert::contains('10:15', local_time('2026-07-27T08:15:00Z'));
+        Assert::same('', local_time(null));
     });
 
     $suite->unit('AC-113 Az e() minden HTML-jelet szöveggé alakít', static function (): void {

@@ -1,0 +1,45 @@
+/* Sötét, nagy kontrasztú megjelenés: gyenge fényben nem vakít. Kesztyűs használathoz nagy felületek, alul a fő gomb. */
+:root {
+    color-scheme: dark;
+    --color-page: #11181f;
+    --color-surface: #1c2731;
+    --color-text: #f4f7fa;
+    --color-muted: #c0cad4;
+    --color-line: #45535f;
+    --color-control: #94a3b1;
+    --color-header: #0a0f14;
+    --color-primary: #ffc233;
+    --color-primary-hover: #ffd470;
+    --color-on-primary: #11181f;
+    --color-link: #ffd470;
+    --color-danger: #ffa49b;
+    --color-danger-surface: #451c1c;
+    --color-on-danger: #11181f;
+    --color-warning: #ffd470;
+    --color-warning-surface: #3b2e0d;
+    --color-ok: #8be0a4;
+    --color-ok-surface: #143321;
+    --color-info-surface: #1c2c3a;
+    --color-focus: #7cc4ff;
+    --control-height: 3.5rem;
+}
+
+body { display: flex; flex-direction: column; min-height: 100dvh; font-size: 1.125rem; }
+.page-header { padding-top: max(var(--space-1), env(safe-area-inset-top)); }
+.brand { display: inline-flex; align-items: center; min-height: 3rem; }
+main {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    width: 100%;
+    max-width: 36rem;
+    margin: 0 auto;
+    padding: var(--space-4) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom));
+}
+.hint { font-size: 1rem; }
+.touch-link { display: inline-flex; align-items: center; min-height: 3rem; }
+.button-main { width: 100%; min-height: 4rem; font-size: 1.25rem; }
+.button-wide { width: 100%; margin-top: var(--space-4); }
+.bottom-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); margin-top: auto; padding-top: var(--space-6); }
+.dialog { padding: var(--space-4); }
+.dialog-actions > button { flex: 1; }

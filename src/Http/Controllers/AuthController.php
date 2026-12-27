@@ -43,6 +43,7 @@ final readonly class AuthController
         $target = $this->target($returnTo, $surface);
 
         return Response::data([
+            'user_id' => $user->user->id,
             'redirect' => $user->user->hasTemporaryPassword()
                 ? $surface->passwordPath() . '?return=' . rawurlencode($target)
                 : $target,

@@ -38,6 +38,7 @@ return static function (Suite $suite): void {
         $anonymous = $b->cookie;
         $data = Browser::data($b->login('  ANNA ', $password));
         Assert::same(['/', false], [$data['redirect'], $data['password_change_required']]);
+        Assert::same($w->column('SELECT id FROM users WHERE username = ?', ['anna'])[0], $data['user_id']);
         $first = $b->cookie;
         Assert::true($first !== $anonymous, 'A belépés nem cserélte az azonosítót.');
 

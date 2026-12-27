@@ -18,6 +18,8 @@ Szerződés a háttér és a felület között. Az üzleti szabályok forrása a
 - irodai felület: átlépés a `/login?return=<az oldal útvonala>` címre;
 - mobil felület: a képernyő elhagyása nélkül jelszó kérése, `POST /api/login` a meglévő tokennel (az a lejárat után is érvényes), a válasz új tokenjének átvétele, majd a függő kérés megismétlése. Ha közben a süti is elveszett, a válasz 403 `CSRF_INVALID`; ekkor a belépőoldal betöltése ad új sütit és tokent.
 
+Mindkettőt a `public/assets/js/core/api.js` végzi: a képernyők csak a `request()` függvényét hívják. Mobilon a `startRelogin()` (`js/mobile/relogin.js`) kapcsolja be a helyben kért jelszót. Ha egy másik lapon történt újbóli belépés miatt a válasz 403 `CSRF_INVALID`, a modul a `GET /api/session` válaszából veszi át az új tokent, és a kérést csak akkor ismétli meg, ha a felhasználó ugyanaz. Eltérésnél a lap zárolódik: minden további `request()` azonnal `USER_CHANGED` hibát ad, és csak az újratöltés segít.
+
 **Háttérfrissítés.** Az időzítővel induló automatikus lekérdezés `X-Background-Refresh: 1` fejlécet küldjön: így nem számít tevékenységnek, és nem tartja életben a munkamenetet.
 
 **Ismétlés.** A készletmozgások és a beérkeztetés későbbi végpontjai `request_id` (UUID) mezőt kapnak. Ezt a felület a művelet indításakor egyszer állítja elő, és hálózati hiba, 401 vagy 503 után változatlan tartalommal, ugyanazzal az azonosítóval küldi újra; így nem könyvelődik kétszer. A lenti végpontoknak nincs `request_id`-ja, helyette:
@@ -39,7 +41,7 @@ Szerződés a háttér és a felület között. Az üzleti szabályok forrása a
 | 405 | `METHOD_NOT_ALLOWED` | Más HTTP-mód kell, az `Allow` fejléc szerint |
 | 413, 415 | `PAYLOAD_TOO_LARGE`, `UNSUPPORTED_MEDIA_TYPE` | Túl nagy vagy nem JSON törzs |
 | 422 | `INVALID_INPUT` | Hibás mező; a `details.field` megnevezheti |
-| 500 | `INTERNAL_ERROR` | Váratlan hiba; a `details.error_id` alapján kereshető a naplóban |
+| 500 | `INTERNAL_ERROR` | Váratlan hiba; módosító kérésnél nem tudni, végbement-e a művelet. A `details.error_id` alapján kereshető a naplóban |
 | 503 | `BUSY_TRY_AGAIN` | Zárolási ütközés, semmi nem változott; ismételhető |
 
 Oldalaknál a 401 átirányítás a belépőoldalra, a `PASSWORD_CHANGE_REQUIRED` a jelszócseréhez (303), a többi hibaoldal.
@@ -54,14 +56,27 @@ Oldalaknál a 401 átirányítás a belépőoldalra, a `PASSWORD_CHANGE_REQUIRED
 | `GET /users` | `user.manage` | `desktop/users` |
 | `GET /users/{id}` | `user.manage` | `desktop/user` |
 
-A `views/layout.php` a közös keret, a `views/error.php` a hibaoldal; a mostani sablonok helykitöltők. A sablonok változói:
+A `views/layout.php` a közös keret, a `views/error.php` a hibaoldal, a `views/menu.php` a menüpontok listája a hozzájuk tartozó joggal. A `felület/oldal` sablonhoz a `public/assets/js/felület/oldal.js` modul töltődik be. A sablonok változói:
 
 - belépés: `$returnTo` (ellenőrzött belső cím vagy `NULL`);
 - jelszócsere: `$returnTo`, `$isTemporary`, `$currentUser`;
 - kezdőlap: `$currentUser`; menüponthoz `$currentUser->actor->can(Permission::…)`;
-- lista: `$list` (mint `GET /api/users`, ugyanazokkal a lekérdezési paraméterekkel), adatlap: `$account` (mint `GET /api/users/{id}`).
+- lista: `$list` (mint `GET /api/users`, ugyanazokkal a lekérdezési paraméterekkel) és `$filter` (`q`, `status`: a kért szűrő vagy `NULL`); adatlap: `$account` (mint `GET /api/users/{id}`); mindkettőnél `$options` (mint `GET /api/users/options`).
+
+A `?notice=…` paramétert a felület teszi a címbe egy művelet utáni visszajelzéshez; a kiszolgáló nem használja, a szövegek a `js/core/message.js` fájlban vannak.
 
 A `return` paraméter csak az alkalmazás létező, belépést igénylő oldala lehet, lekérdezési rész nélkül; bármi másnál a kezdőlap a cél.
+
+## Statikus fájlok
+
+A címet sablonban az `$asset('css/base.css')` adja; munkamenet egyikhez sem kell. A lenyomat a teljes `public/assets` mappa tartalmából készül, ezért bármely fájl változásakor minden cím új lesz. Build lépés nincs.
+
+| Fájl | Cím | Kiadja |
+|---|---|---|
+| Stílus, kép | `/assets/css/base.css?v=<lenyomat>` | a webkiszolgáló |
+| JavaScript-modul | `/index.php/assets/<lenyomat>/js/core/api.js` | a front controller, adatbázis nélkül |
+
+A modulnál a lenyomat az útvonal része, így a relatív importok is ugyanabból a változatból töltődnek. A mostani lenyomatú válasz egy évig tárolható, a régi lenyomatú a friss tartalmat adja, tárolás nélkül. A webkiszolgálónak a `/index.php/…` címeket a front controllerhez kell továbbítania.
 
 ## Belépés és saját fiók
 
@@ -76,10 +91,10 @@ Hozzáférés: nyilvános, CSRF-tokennel.
 A `surface` értéke `desktop` vagy `mobile`, a használt belépőoldal szerint; ez adja a tétlenségi időt. A `return_to` elhagyható.
 
 ```json
-{"data": {"redirect": "/users", "password_change_required": false, "csrf_token": "…"}}
+{"data": {"user_id": 1, "redirect": "/users", "password_change_required": false, "csrf_token": "…"}}
 ```
 
-A felület a `redirect` címre lép. Ideiglenes jelszónál ez a jelszócsere oldala, a kért céllal a `return` paraméterében.
+A felület a `redirect` címre lép. Helyben kért jelszónál a `user_id` alapján ellenőrzi, hogy a lap felhasználója lépett-e be. Ideiglenes jelszónál ez a jelszócsere oldala, a kért céllal a `return` paraméterében.
 
 | HTTP | Kód | Jelentés |
 |---|---|---|

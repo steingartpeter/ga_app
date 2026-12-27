@@ -1,0 +1,46 @@
+main { max-width: 80rem; margin: 0 auto; padding: var(--space-6) var(--space-4); }
+
+.main-nav { display: flex; gap: var(--space-2); }
+.main-nav a { padding: var(--space-2) var(--space-3); text-decoration: none; }
+.main-nav a:hover { text-decoration: underline; }
+.main-nav a[aria-current] { box-shadow: inset 0 -3px var(--color-focus); font-weight: 600; }
+.account { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); margin-left: auto; }
+.account-name { font-weight: 600; }
+
+.card { margin-bottom: var(--space-4); }
+.card-narrow { max-width: 30rem; }
+.menu-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); }
+
+.toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-4); }
+.filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); }
+
+.table-scroll { overflow-x: auto; border: 1px solid var(--color-line); background: var(--color-surface); }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-line); text-align: left; vertical-align: top; }
+thead th { border-bottom: 2px solid var(--color-control); white-space: nowrap; }
+tbody tr:last-child > * { border-bottom: 0; }
+tbody tr:hover { background: var(--color-info-surface); }
+.nowrap { white-space: nowrap; }
+
+.badges { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); margin: 0; padding: 0; list-style: none; }
+.badge { padding: 0 var(--space-2); border: 1px solid; border-radius: var(--radius); font-size: 0.875rem; font-weight: 600; }
+.badge-ok { background: var(--color-ok-surface); color: var(--color-ok); }
+.badge-off { border-style: dashed; color: var(--color-muted); }
+.badge-warning { background: var(--color-warning-surface); color: var(--color-warning); }
+.badge-danger { border-width: 2px; background: var(--color-danger-surface); color: var(--color-danger); }
+
+.pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-4); }
+.pager p { margin: 0; }
+.pager-links { display: flex; align-items: center; gap: var(--space-3); }
+
+.facts { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-6); margin: 0; }
+.facts dt { color: var(--color-muted); font-size: 0.9375rem; }
+.facts dd { margin: 0; }
+.action + .action { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--color-line); }
+
+@media (min-width: 64rem) {
+    .columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; gap: var(--space-4); }
+}
+
+/* Irodában a mentés gomb nem nyúlik ki a kártya teljes szélességére. */
+.card .form > button[type="submit"], .card .form > .button { align-self: flex-start; }

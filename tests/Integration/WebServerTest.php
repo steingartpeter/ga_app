@@ -30,6 +30,8 @@ return static function (Suite $suite): void {
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_TIMEOUT => 20,
                 CURLOPT_PROXY => '',
+                // A curl a „/../” részt különben kiszedné, és a kilépési kísérlet el sem jutna a kiszolgálóhoz.
+                CURLOPT_PATH_AS_IS => true,
                 CURLOPT_HTTPHEADER => ['Content-Type: application/json', "X-CSRF-Token: {$csrf}"],
                 // A Secure sütit a curl HTTP-n nem küldené vissza, ezért a teszt maga kezeli.
                 CURLOPT_COOKIE => implode('; ', array_map(static fn (string $k): string => "{$k}={$cookies[$k]}", array_keys($cookies))),
@@ -104,9 +106,25 @@ return static function (Suite $suite): void {
 
             Assert::same(200, $request('POST', '/api/logout', [], $data['csrf_token'])[0]);
             Assert::same(401, $request('GET', '/api/session')[0]);
+            // A lap stílusai, képe és modulja munkamenet nélkül letölthető; a modul lenyomatos címe tárolható.
+            preg_match_all('~(?:href|src)="((?:/index\.php)?/assets/[^"]+)"~', $html, $assets);
+            Assert::same(4, count($assets[1]));
+            foreach ($assets[1] as $asset) {
+                [$status, $text, $headers] = $request('GET', $asset);
+                $file = preg_replace('~\A/index\.php/assets/\w+|\?.*|\A/assets~', '', $asset);
+                Assert::same([200, file_get_contents(__DIR__ . "/../../public/assets{$file}")], [$status, $text], $asset);
+                Assert::true(!isset($headers['set-cookie']), $asset);
+            }
+            Assert::same(
+                ['text/javascript; charset=utf-8', 'public, max-age=31536000, immutable', 'nosniff'],
+                [$headers['content-type'], $headers['cache-control'], $headers['x-content-type-options']],
+            );
             // A public mappán kívüli fájl nem érhető el.
-            foreach (['/config/config.php', '/../config/config.php', '/storage/logs/web.log'] as $path) {
-                Assert::notContains('database', $request('GET', $path)[1]);
+            foreach (['/config/config.php', '/../config/config.php', '/storage/logs/web.log', dirname($asset, 2) . '/../../../config/config.php',
+                dirname($asset, 2) . '/%2e%2e/%2e%2e/%2e%2e/config/config.php'] as $path) {
+                [$status, $text] = $request('GET', $path);
+                Assert::same(404, $status, $path);
+                Assert::notContains('database', $text);
             }
         });
     });

@@ -1,2 +1,5 @@
-<?php /** @var string|null $returnTo @var bool $isTemporary A képernyő a 2. szakaszban készül. */ ?>
-<p data-return-to="<?= e($returnTo) ?>"><?= $isTemporary ? 'Az ideiglenes jelszót le kell cserélni.' : 'A jelszócsere képernyője készül.' ?></p>
+<?php declare(strict_types=1); /** @var string|null $returnTo @var bool $isTemporary @var App\Domain\User\CurrentUser $currentUser */ ?>
+<?php $home = '/m'; require __DIR__ . '/../password_form.php'; ?>
+<?php if ($isTemporary): ?>
+<button type="button" class="button-secondary button-wide" data-logout data-needs-js disabled>Kilépés</button>
+<?php endif; ?>

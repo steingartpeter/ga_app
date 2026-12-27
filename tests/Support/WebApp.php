@@ -95,6 +95,19 @@ final class WebApp
         return $browser;
     }
 
+    /**
+     * Az oldal a megengedett, külső modulhivatkozás nélkül. Ami ezután script marad, az beágyazott vagy idegen.
+     */
+    public static function withoutModule(string $html): string
+    {
+        return (string) preg_replace(
+            '~<script type="module" src="/index\.php/assets/[0-9a-f]{16}/js/(desktop|mobile)/[a-z-]+\.js"></script>~',
+            '',
+            $html,
+            1,
+        );
+    }
+
     /** A fiók jogai úgy, ahogy egy kérés az adatbázisból felépíti. */
     public function actor(int $userId): Actor
     {

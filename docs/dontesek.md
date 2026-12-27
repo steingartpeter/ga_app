@@ -29,6 +29,10 @@ A `CLAUDE.md`, a `spec-01` és a `spec-02` már tartalmazza. A séma is elkész�
 
 - **A megrendelési fájl szerkezete** (mintafájl, 2026-12-25): pontosvesszős CSV, egy fejlécsorral. Mezői: `OrderDate` (dátum és időpont), `ShipToParty` (vevő), `PickingNumber` (a leírás szerint a létrehozás dátuma), `OrderNumber`, `OrderLine`, `Partnumber`, `Quantity`.
 
+## Raktári képernyők (következő szakasz)
+
+- **Felhasználóváltás közös böngészőben:** módosító kérést a felület más nevében már nem küld el. Olvasó kérésnél ehhez kiszolgálói ellenőrzés kell (például a várt felhasználó azonosítója fejlécben), mielőtt az első, adatot lekérő raktári képernyő elkészül.
+
 ## Nyitott kérdések
 
 1. Hány óráig beérkező rendelés kerülhet még aznapra, és tulajdonosonként eltérhet-e ez a határidő?

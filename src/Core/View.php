@@ -9,12 +9,12 @@ require_once __DIR__ . '/functions.php';
 /** PHP sablonok a views mappából. A sablon neve mindig a kódból való, soha nem a kérésből. */
 final readonly class View
 {
-    public function __construct(private string $directory)
+    public function __construct(private string $directory, private Assets $assets)
     {
     }
 
     /**
-     * Teljes oldal: a sablon kimenete a közös keretben.
+     * Teljes oldal: a sablon kimenete a közös keretben. A keret a sablon változóit is látja.
      *
      * @param array<string, mixed> $data a sablon változói
      */
@@ -24,7 +24,9 @@ final readonly class View
             'title' => $title,
             'csrfToken' => $csrfToken,
             'content' => $this->render($template, $data),
-        ]);
+            'template' => $template,
+            'asset' => $this->assets->url(...),
+        ] + $data);
     }
 
     /** @param array<string, mixed> $data */

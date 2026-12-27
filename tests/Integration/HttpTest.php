@@ -122,7 +122,7 @@ return static function (Suite $suite): void {
                 static fn (string $header): string => $response->headers[$header],
                 ['X-Content-Type-Options', 'X-Frame-Options', 'Cache-Control'],
             ));
-            Assert::true(preg_match('/<script|<style|\sstyle=|\son\w+=/i', $response->body) === 0, 'Beágyazott script vagy style.');
+            Assert::true(preg_match('/<script|<style|\sstyle=|\son\w+=/i', WebApp::withoutModule($response->body)) === 0, 'Beágyazott script vagy style.');
         }
         foreach ([$login, $entered] as $response) {
             Assert::true(
@@ -197,7 +197,7 @@ return static function (Suite $suite): void {
             'username' => 'uj.nev', 'display_name' => $name, 'roles' => ['auditor'], 'owner_ids' => [],
         ]), 201)['user']['id'];
         foreach (['/users', "/users/{$id}"] as $path) {
-            $html = $b->get($path)->body;
+            $html = WebApp::withoutModule($b->get($path)->body);
             Assert::contains('&lt;script&gt;alert(&quot;x&quot;)', $html);
             Assert::notContains('<script', $html);
             Assert::notContains('<img', $html);

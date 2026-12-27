@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http;
 
+use App\Core\Assets;
 use App\Core\Clock;
 use App\Core\Logger;
 use App\Core\Router;
@@ -22,6 +23,7 @@ use SensitiveParameter;
 final readonly class HttpServices
 {
     private const string VIEWS = __DIR__ . '/../../views';
+    private const string ASSETS = __DIR__ . '/../../public/assets';
 
     private function __construct(public Kernel $kernel, public Router $router, public UserServices $users)
     {
@@ -36,7 +38,7 @@ final readonly class HttpServices
     ): self {
         $users = UserServices::create($pdo, $config, $clock, $hasher);
         $sessions = new SessionManager("{$config['storage_root']}/sessions", $clock);
-        $view = new View(self::VIEWS);
+        $view = self::view();
         $router = new Router();
         $returnPath = new ReturnPath($router);
         Routes::register(
@@ -53,6 +55,17 @@ final readonly class HttpServices
     /** Az alkalmazás elindulása előtti hibákhoz is használható. */
     public static function errors(?Logger $logger): ErrorResponder
     {
-        return new ErrorResponder(new View(self::VIEWS), $logger);
+        return new ErrorResponder(self::view(), $logger);
+    }
+
+    /** Beállítás és adatbázis nélkül is használható. */
+    public static function assets(): Assets
+    {
+        return new Assets(self::ASSETS);
+    }
+
+    private static function view(): View
+    {
+        return new View(self::VIEWS, self::assets());
     }
 }
