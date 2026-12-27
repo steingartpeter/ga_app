@@ -151,7 +151,8 @@ php tests/run.php [szűrő]          # tesztek (külön tesztadatbázison)
 - Minden raktári szerepkör olvashatja az összes készletet; az `owner_user` csak a saját tulajdonosaiét.
 - A cikkszám betűi létrehozáskor nagybetűssé alakulnak, felületen és importnál is.
 - Zárolt áru selejtezése `warehouse_manager` joggal, kötelező indokkal. A cikkek méretét és súlyát tároljuk, a tárhelyekét nem.
-- Az alapmodulok részletes szabályai: `docs/spec-01-alapmodulok.md`, a beérkeztetésé: `docs/spec-02-beerkeztetes.md`. Az ezeknél újabb, még át nem vezetett döntések: `docs/dontesek.md`.
+- Az alapmodulok részletes szabályai: `docs/spec-01-alapmodulok.md`, a beérkeztetésé: `docs/spec-02-beerkeztetes.md`, a bejelentkezésé és felhasználókezelésé: `docs/spec-03-bejelentkezes.md`. Az ezeknél újabb, még át nem vezetett döntések: `docs/dontesek.md`.
+- A rendszer az internettől elzárt belső hálózaton működik; belépés felhasználónévvel és jelszóval, kétlépcsős azonosítás nélkül. A HTTPS kötelező.
 - Minden cikk darabonként szerepel a készleten. A folyadék egysége a kiszerelés (flakon, hordó), cikkenként egyetlen kiszereléssel; mértékegység-átváltás nincs.
 
 ## Nyitott kérdések
