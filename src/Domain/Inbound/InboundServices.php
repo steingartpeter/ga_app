@@ -23,6 +23,7 @@ use App\Domain\Stock\StockReads;
 use App\Domain\Stock\StockRepository;
 use App\Domain\Stock\StockRules;
 use App\Domain\Stock\TransferTaskRepository;
+use App\Domain\Stock\UsableLocations;
 use App\Domain\Tenant\OwnerRepository;
 use App\Interface\Outbox\OutboxRepository;
 use App\Interface\Parser\ColliListParser;
@@ -80,6 +81,8 @@ final readonly class InboundServices
         $noFitReports = new NoFitReportRepository($pdo);
         $locks = new StockLocks($locations, $stock, $tasks, $noFitReports, $assignments, $items);
         $reads = new StockReads($stock, $tasks, $noFitReports, $assignments);
+        $stockQueries = new StockQueryRepository($pdo);
+        $stockRules = new StockRules($reads, $stock, $locations, $items);
         $processor = new InboundFileProcessor(
             $transactions,
             $files,
@@ -143,9 +146,10 @@ final readonly class InboundServices
                 $notices,
                 new PackageItemFinder($items, self::stockGateway($pdo)),
                 new ReceiptTargets(
-                    new StockQueryRepository($pdo),
+                    $stockQueries,
                     $reads,
-                    new StockRules($reads, $stock, $locations, $items),
+                    $stockRules,
+                    new UsableLocations($stockQueries, $stockRules),
                     $locations,
                 ),
             ),

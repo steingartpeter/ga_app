@@ -258,6 +258,47 @@ final readonly class StockRules
         }
     }
 
+    /** Zárolás indításának kiinduló oldala, a zárolt hely és a mennyiség nélkül. */
+    public function assertBlockSource(ItemContext $context, Location $source): void
+    {
+        $this->assertMovable($context);
+        $this->assertSource($source);
+    }
+
+    public function assertBlockConfirmable(ItemContext $context, Location $source, Location $target): void
+    {
+        $this->assertBlockSource($context, $source);
+        $this->assertUnassignedTarget($target, LocationType::Blocked, $context->item);
+    }
+
+    /** Feloldás indításának kiinduló oldala, a célhely és a mennyiség nélkül. */
+    public function assertUnblockSource(ItemContext $context, Location $source): void
+    {
+        $this->assertMovable($context);
+        $this->assertSource($source);
+        $status = $context->item->status;
+        if ($status === ItemStatus::Discontinued
+            || ($status === ItemStatus::PhasingOut && $context->assignment === null)
+        ) {
+            throw self::itemStatusNotAllowed($context, 'nem oldható fel');
+        }
+    }
+
+    public function assertUnblockConfirmable(ItemContext $context, Location $source, Location $target): void
+    {
+        $this->assertUnblockSource($context, $source);
+        if ($context->assignment !== null && $target->type === LocationType::NewPart) {
+            $barcode = $this->locations->find($context->assignment->locationId)?->barcode;
+            throw new ConflictException(
+                ErrorCode::WrongLocation,
+                "A cikk időközben standard tárhelyet kapott: {$barcode}. A feloldást le kell mondani, "
+                . 'majd újra kell indítani.',
+                ['expected_location' => $barcode],
+            );
+        }
+        $this->assertPutawayTarget($context, $target);
+    }
+
     /** A helyen a tulajdonos áruja áll, vagy az ő cikkéhez van rendelve. */
     public function assertHeldBy(Location $location, int $ownerId): void
     {

@@ -321,6 +321,9 @@ function findError(text, lastCode, min) {
     return /^(0|[1-9]\d*)$/.test(text) && Number(text) >= min ? '' : `A darabszám ${min} és 99 999 közötti egész szám legyen.`;
 }
 
+/** A hibahang csúcshangereje a teljes hangerőhöz képest. */
+const ERROR_VOLUME = 0.08;
+
 let audio = null;
 
 /** Hang és rezgés a hibához: a dolgozó gyakran nem a képernyőt nézi. A szöveget mindig a hívó jeleníti meg. */
@@ -334,11 +337,17 @@ export function signalError() {
         audio ??= new AudioContext();
         audio.resume();
         const tone = audio.createOscillator();
-        tone.type = 'square';
-        tone.frequency.value = 220;
-        tone.connect(audio.destination);
-        tone.start();
-        tone.stop(audio.currentTime + 0.25);
+        const volume = audio.createGain();
+        const now = audio.currentTime;
+        tone.type = 'sine';
+        tone.frequency.value = 330;
+        // Fokozatos fel- és lefutás: hirtelen kezdésnél és végnél a hang kattanna.
+        volume.gain.setValueAtTime(0, now);
+        volume.gain.linearRampToValueAtTime(ERROR_VOLUME, now + 0.04);
+        volume.gain.linearRampToValueAtTime(0, now + 0.25);
+        tone.connect(volume).connect(audio.destination);
+        tone.start(now);
+        tone.stop(now + 0.25);
     } catch {
         // Hangeszköz nélkül a szöveg és a rezgés marad.
     }

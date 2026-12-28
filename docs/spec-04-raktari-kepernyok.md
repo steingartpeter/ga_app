@@ -16,9 +16,10 @@ Az üzleti szabályokat a `spec-01` és a `spec-02`, a belépést a `spec-03` í
 - „nem fér el” jelzés, a rendezése és az ebből induló áthelyezés végrehajtása. Az áthelyezés képernyője azért kell, mert nélküle a cikk mozgása végleg állna;
 - új cikk méretei és standard helye;
 - áthelyezés közvetlen indítása és új cikk felvétele a törzsbe **[K]**;
+- készleten álló áru zárolása és feloldása **[K]**;
 - irodai áttekintés: avizók, eltérések, importhibák, újraindítás.
 
-**Hatókörön kívül:** komissiózás, csomagolás, leltár, riportok, zárolás, feloldás, selejtezés, összerendelés felbontása, tárhelyek és csatornák karbantartása.
+**Hatókörön kívül:** komissiózás, csomagolás, leltár, riportok, selejtezés, összerendelés felbontása, tárhelyek és csatornák karbantartása.
 
 **Lezárás.** Előbb minden kollit készre kell jelenteni, utána zárható a szállítmány átvétele, tulajdonosonként külön értékelve **[K]**.
 
@@ -37,6 +38,7 @@ A jogokat a kiszolgáló minden kérésnél ellenőrzi, a menü elrejtése csak 
 | M7 | Új cikkek | `/m/new-parts`, `/m/new-parts/{id}` | `assignment.create` | `trouble_shooter` |
 | M8 | Áthelyezések | `/m/transfers`, `/m/transfers/{id}` | Végrehajtás: `transfer.confirm`; célhely módosítása, lemondás: `transfer.manage` | Végrehajtás: `warehouse_worker`; kezelés: `trouble_shooter`, `warehouse_manager` |
 | M9 | Áthelyezés indítása | `/m/transfers/new` | `transfer.start` | `trouble_shooter`, `warehouse_manager` |
+| M10 | Zárolás és feloldás | `/m/blocks`, `/m/blocks/new`, `/m/blocks/{id}` | Indítás, lemondás: `stock.block`; lista és igazolás: `transfer.confirm` vagy `stock.block` | Indítás: `trouble_shooter`, `warehouse_manager`; igazolás: ők és a `warehouse_worker` |
 | I1 | Beérkezések | `/inbound` | `stock.view` vagy `stock.view_all` | Minden szerepkör, a saját látókörével |
 | I2 | Szállítmány adatlapja | `/inbound/shipments/{id}` | Olvasás: mint I1; műveletek: `inbound.authorize`, `inbound.resolve` | Műveletek: `trouble_shooter`, `warehouse_manager` |
 | I3 | Kézi avizó | `/inbound/new` | `inbound.authorize` | `trouble_shooter`, `warehouse_manager` |
@@ -60,6 +62,7 @@ Az olvasó billentyűzetként működik, folyamatos hálózattal **[F]**, és a 
 - Ha a fókusz elveszett, és nincs nyitott ablak vagy más aktív mező, a beérkező karakterek az aktív szkennelt mezőbe kerülnek.
 - A felület a kódot változatlanul küldi: nem alakít nagybetűssé és nem vág le belőle. A tárhely és a kolli kódja pontos egyezést kíván, a cikkszámnál a kis- és nagybetű nem számít.
 - Kérés közben érkező szkennelés elvész, erről rövid jelzés szól: „Várja meg az előző művelet végét.”
+- Hibás beolvasásnál halk, lágy hang és rezgés is szól **[K]**; a hiba szövege mindig megjelenik.
 - **Darabszám:** külön mező számbillentyűzettel, 1 és 99 999 között. Az Enter itt nem könyvel. Ötnél több számjegyet vagy az imént beolvasott kódot a felület nem fogadja el: „Ez vonalkódnak tűnik, nem darabszámnak.” Nagyobb mennyiség több részletben könyvelhető.
 
 ### 3.2 Megjelenés és visszajelzés **[J]**
@@ -124,10 +127,10 @@ A kiszolgáló magyar üzenete jelenik meg. Az alábbiaknál a felületnek kül�
 | `ITEM_AMBIGUOUS` | M3, M5, M7 | Megáll, könyvelés nincs; a törzsadatot javítani kell |
 | `SURPLUS_NOT_CONFIRMED` | M3 | Megerősítő ablak a várt, az eddig átvett és az új összes darabbal |
 | `LOCATION_NOT_FOUND`, `LOCATION_WRONG_TYPE`, `LOCATION_NOT_USABLE`, `LOCATION_STATUS_NOT_ALLOWED` | Minden helymező | Fókusz a helymezőn, más tulajdonos megnevezése nélkül |
-| `LOCATION_HAS_OTHER_ITEM` | M3, M5, M8 | „A helyen már más cikk áll: DEMO-100. Válasszon másik helyet.” Fókusz a helymezőn, a többi adat megmarad |
-| `WRONG_LOCATION` | M3, M5, M8 | A várt hely nagy betűvel; a többi adat megmarad |
-| `INSUFFICIENT_STOCK` | M5, M7 | A friss szabad mennyiség betöltése, fókusz a darabszámon |
-| `ITEM_HAS_NO_FIT_REPORT`, `ITEM_IN_TRANSFER` | M3, M5, M7 | „A cikk mozgása szünetel”, az ok és az érintett jelzés vagy feladat; M3-on a kolli többi cikke folytatható |
+| `LOCATION_HAS_OTHER_ITEM` | M3, M5, M8, M10 | „A helyen már más cikk áll: DEMO-100. Válasszon másik helyet.” Fókusz a helymezőn, a többi adat megmarad |
+| `WRONG_LOCATION` | M3, M5, M8, M10 | A várt hely nagy betűvel; a többi adat megmarad |
+| `INSUFFICIENT_STOCK` | M5, M7, M10 | A friss szabad mennyiség betöltése, fókusz a darabszámon |
+| `ITEM_HAS_NO_FIT_REPORT`, `ITEM_IN_TRANSFER` | M3, M5, M7, M10 | „A cikk mozgása szünetel”, az ok és az érintett jelzés vagy feladat; M3-on a kolli többi cikke folytatható |
 | `LOCATION_NOT_FREE` | M6, M7 | A szabad helyek listája frissül, másikat kell választani |
 | `ITEM_HAS_LOCATION` | M7 | A kijelölt hely kiírása és átlépés a betárolásra |
 | `NOTICE_STATUS_NOT_ALLOWED`, `REPORT_CLOSED`, `TASK_CLOSED`, `FILE_STATUS_NOT_ALLOWED` | Mind | Más már elvégezte: friss adatok, a művelet gombja eltűnik |
@@ -237,6 +240,33 @@ Csak akkor kell, ha egy új cikkből a standard hely kijelölése után is marad
 3. A feladatot az M8 képernyőn a `warehouse_worker` hajtja végre.
 4. A cikk `NEW_PART` helyen maradt darabjai az áthelyezés után, betárolással kerülnek az új helyre.
 
+### 4.10 M10 – Zárolás és feloldás
+
+A szabályok a `spec-01` 3.7 szakaszában vannak. A művelet kétlépéses: az indítás lefoglalja a darabokat, a készlet csak a célhely beolvasásakor változik **[K]**.
+
+**Indítás** (`/m/blocks/new`), szkennelés: hely → cikk → darabszám → célhely.
+
+1. A művelet a beolvasott hely típusából adódik: standard vagy új cikk helyről **zárolás**, zárolt helyről **feloldás** indul. A képernyő a hely beolvasása után nagy betűvel kiírja, melyik.
+2. A cikk beolvasása után látszik a szabad mennyiség. A darabszám üresen indul. Ha a zárolt helyen sérült és visszatartott darab is áll, a dolgozó kiválasztja, melyiket oldja fel.
+3. **Zárolásnál** kötelező választani: „Sérült” vagy „Visszatartott”; alapérték nincs. A zárolt hely a használható helyek listájából vagy szkenneléssel adható meg.
+4. **Feloldásnál** a cél a cikk standard helye, ezt a rendszer írja ki. Standard hely nélküli cikknél új cikk helyet kell megadni.
+5. Az indítás gombja: „Zárolás indítása” vagy „Feloldás indítása”. Siker után a feladat képernyője nyílik meg, így az indító azonnal át is viheti az árut.
+
+**Nyitott feladatok** (`/m/blocks`): a legrégebbi elöl; művelet, cikk, tulajdonos, darabszám, útvonal, indító, időpont.
+
+**Feladat** (`/m/blocks/{id}`): „Vigyen 5 db-ot: A-01-01 → Z-01”. A célhely beolvasása igazol, külön gomb nélkül; kézi beírásnál „Igazolás” gomb kell. Részmennyiség nem igazolható: eltérésnél a feladatot le kell mondani, és a helyes darabszámmal újraindítani.
+
+**Lemondás** `stock.block` joggal, megerősítéssel: „Az árut hagyja az eredeti helyén. Ha már elvitte, előbb vigye vissza.”
+
+**Akadályok a feladat képernyőjén:**
+
+| Helyzet | Kiírt szöveg, teendő |
+|---|---|
+| Nyitott „nem fér el” jelzés | „A cikk mozgása szünetel.” A jogosultnak: a feladat lemondható, és a standard helyet érintő feladatot a jelzés rendezése előtt le is kell mondani |
+| Feloldás új cikk helyre, de a cikk közben standard helyet kapott | „A cikk helye már A-01-02. Mondja le a feladatot, és indítsa újra.” |
+
+A selejtezésnek ebben a szakaszban nincs képernyője.
+
 ## 5. Irodai képernyők
 
 Az elrendezés **[J]**.
@@ -289,6 +319,10 @@ A címek **[J]**. Minden írás CSRF-tokent és – ahol a táblázat jelöli �
 | `POST /api/transfers/{id}/confirm` | `source`, `item_code`, `target`, `source_empty`, `found_quantity` | `confirmTransfer` |
 | `POST /api/transfers/{id}/change-target`, `/previous-target-empty` | `target`, `location` | `changeTransferTarget`, `confirmPreviousTargetEmpty` |
 | `POST /api/transfers/{id}/cancel` | `source` | `cancelTransfer`, egyszerűsödik |
+| `POST /api/blocks` | `source`, `item_code`, `source_status`, `quantity`, `target`, `target_status` | `startBlock` |
+| `POST /api/unblocks` | `source`, `item_code`, `source_status`, `quantity`, `target` (elhagyható) | `startUnblock` |
+| `POST /api/blocks/{id}/confirm`, `POST /api/unblocks/{id}/confirm` | `target` | `confirmBlock`, `confirmUnblock` |
+| `POST /api/blocks/{id}/cancel` | – (mindkét feladatfajtához) | `cancelBlocking` |
 | `POST /api/items` | nincs `request_id`, az ismétlést az egyedi cikkszám szűri; `owner_id`, `item_number`, `name`, `barcode` | `ItemService::create` |
 | `POST /api/requests/cancel` | csak a visszavonandó `request_id` | `RequestExecutor::cancel` |
 | `PUT /api/items/{id}/dimensions` | nincs `request_id`; négy méret, korábbi értékek | `ItemService::recordDimensions`, H9 |
@@ -315,12 +349,13 @@ A címek **[J]**. Minden írás CSRF-tokent és – ahol a táblázat jelöli �
 | `GET /api/new-parts`, `/{id}` (a cikk azonosítója) | `StockOverview` | Kész |
 | `GET /api/no-fit-reports`, `/{id}` | `StockOverview` | Kész |
 | `GET /api/transfers`, `/{id}` | `StockOverview` | Kész |
+| `GET /api/blocks`, `/{id}`, `/target?source=…&code=…` | `StockOverview` | Kész |
 
 A „kész” a szolgáltatásra vonatkozik; az időpontokat ott is át kell alakítani (H8).
 
 ### 6.3 Ami a háttérből hiányzik
 
-Elkészült az 1. szakaszban: H1 (a 4–5. szakasz végpontjai kivételével), H2, H7, H8, H10, H13; a 2. szakaszban: H4, H5; a 3. szakaszban: H3, H6, H9 a korábbi folyamat szerint. A 2026-12-27-i folyamatváltás miatt átalakítandó: H15.
+Elkészült az 1. szakaszban: H1 (a 4–5. szakasz végpontjai kivételével), H2, H7, H8, H10, H13; a 2. szakaszban: H4, H5; a 3. szakaszban: H3, H6, H9, H15.
 
 | # | Hiány | Miért kell |
 |---|---|---|
@@ -420,6 +455,14 @@ Minden új lekérdezés a munkamenet tulajdonosi szűrőjével fut **[K]**.
 - **AC-157** Adott egy szállítmány legalább egy átvett kollival. Amikor a dolgozó a szállítmány képernyőjét megnyitja, akkor az „Átvétel befejezése”, a kolli képernyőjén a „Kolli kész” gomb 360×740 képponton görgetés nélkül látszik.
 - **AC-166** Adott két szállítmány azonos azonosítójú, kipakolásra váró kollival. Amikor az azonosítót a kipakolás képernyőjén beolvassák, akkor a dolgozó a szállítmány alapján választ, könyvelés addig nincs.
 - **AC-167** Adott egy kolli eltérő mennyiségekkel. Amikor a dolgozó a „Kolli kész” gombot használja, akkor az eltérés cikkenként látszik, és csak megerősítés után lesz a kolli kész.
+- **AC-168** Adott egy standard helyen 40 darab, ebből 30 foglalt. Amikor a `trouble_shooter` 5 darab sérült zárolását indítja, akkor készletmozgás nincs, a feladat a listán megjelenik, és a szabad mennyiség 5; a zárolt hely beolvasásakor egy `BLOCK` mozgás készül.
+- **AC-169** Adott egy beolvasott zárolt hely. Amikor az indítás képernyőjén megjelenik, akkor a képernyő feloldást kínál, a cél a cikk standard helye; igazoláskor egy `UNBLOCK` mozgás készül, és a darabok eladhatók.
+- **AC-170** Adott egy zárolás kiválasztott állapot nélkül. Amikor indítanák, akkor a felület nem küld kérést; `AVAILABLE` célállapotú közvetlen kérésre 422 a válasz.
+- **AC-171** Adott egy `warehouse_worker`. Amikor zárolást indítana vagy lemondana, akkor a gomb nem látszik, a kérése 403; a nyitott feladatot igazolhatja.
+- **AC-172** Adott egy nyitott feladat. Amikor nem a kiírt célhelyet olvassák be, akkor nincs mozgás, és a várt hely nagy betűvel látszik.
+- **AC-173** Adott egy feloldás új cikk helyre, miközben a cikk standard helyet kapott. Amikor a feladatot megnyitják, akkor az ok és a lemondás látszik; lemondás után a feloldás a standard helyre indítható.
+- **AC-174** Adott egy feladat, amelynek cikkére közben „nem fér el” jelzés érkezett. Amikor igazolnák, akkor elutasított; a lemondás sikeres, és a foglalás megszűnik.
+- **AC-175** Adott egy zárolt helyen 3 sérült és 2 visszatartott darab. Amikor a visszatartottakat oldják fel, akkor legfeljebb 2 darab indítható, és a sérült darabok a helyen maradnak.
 - **AC-152** Adott a kipakolás vagy a betárolás képernyője. Amikor a helyes célhelyet beolvassák, akkor gombnyomás nélkül egy könyvelés készül.
 - **AC-153** Adott egy végre nem hajtott, függő könyvelés. Amikor a dolgozó a „Nem ismétlem meg” gombot választja, akkor nincs könyvelés, és az eredeti kérés későbbi beérkezése sem könyvel; más felhasználó kérése nem vonható vissza.
 - **AC-154** Adott a függő kérés ablaka. Amikor vonalkódot olvasnak be, akkor egyik gombja sem nyomódik meg.
@@ -434,6 +477,7 @@ Minden új lekérdezés a munkamenet tulajdonosi szűrőjével fut **[K]**.
 1. **Alap:** H1, H2, H7, H8, H10, H13. Még raktári képernyő nélkül.
 2. **Átvétel:** M1–M4, H4, H5; a jogosult gyors műveletei: kolli és tétel felvétele.
 3. **Átállás az új folyamatra és betárolás:** M2–M9, H15, valamint H3, H6, H9 maradéka. Egyben készül el, mert rendezés és áthelyezés nélkül a jelzés megállítaná a cikket.
+   Utána, még a 4. szakasz előtt: M10, zárolás és feloldás **[K]**.
 4. **Irodai áttekintés:** I1, I2, I4, I6, a H11 cikkfelvételi része. Éles használat előtt kötelező, mert az eltérést itt lehet lezárni.
 5. **Kiegészítés:** I3, I5, H11 többi része, H12.
 
@@ -453,5 +497,4 @@ Minden szakasz zöld tesztekkel, biztonsági átnézéssel és a valódi eszköz
 
 Ezek nem részei a hatókörnek:
 
-- hangjelzés vagy rezgés hibás szkennelésnél;
 - tárhely- és kollicímke nyomtatása.

@@ -361,7 +361,7 @@ Az `obstacle` `null`, vagy az első akadály, amely miatt a könyvelés most elu
 
 | Végpont | Hozzáférés | Válasz (`data`) |
 |---|---|---|
-| `GET /api/stock/location?barcode=…` | `putaway.confirm`, `putaway.resolve`, `transfer.start` | a hely és a tartalma |
+| `GET /api/stock/location?barcode=…` | `putaway.confirm`, `putaway.resolve`, `transfer.start`, `stock.block` | a hely és a tartalma |
 | `GET /api/putaway/target?source=…&code=…` | `putaway.confirm` | az új cikk helyen álló cikk betárolási célja |
 | `GET /api/locations/free?q=…` | `assignment.create`, `putaway.resolve`, `transfer.start`, `transfer.manage` | `{"locations": ["A-01-03"], "total": 1}` |
 | `GET /api/new-parts` | `assignment.create` | `{"items": […]}` |
@@ -453,3 +453,56 @@ A méretek kivételével mindegyik törzsében `request_id` is van. A siker stá
 - **Felvétel átvétele:** a `pick-up` elhagyható `take_over` (logikai) mezője nélkül más megkezdett feladata 409 `TASK_TAKEN`. A felület ekkor megnevezi a végrehajtót, és megerősítés után új `request_id`-val, `take_over: true` értékkel küldi újra. A `confirm` ugyanígy `TASK_TAKEN` hibát ad, ha a feladatot közben más vette át: igazolni csak a mostani végrehajtó tud, a korábbinak előbb újra fel kell vennie.
 - **Talált darabszám:** a `found_quantity` nulla vagy pozitív egész; a 0 azt jelenti, hogy a forráshelyen semmi nem volt. Az eltérés a könyvelést nem módosítja: a teljes mennyiség átkerül, és leltárkérés készül.
 - **Méretek:** a négy érték 1 és 999 999 közötti egész, együtt kötelező; ezen kívül 422. A `previous` kötelező mező: az űrlap betöltésekor látott négy érték objektuma, vagy `null`, ha nem volt. Eltérésnél semmi nem változik. Hiányzó mezőnél 422, a `details.field` például `previous.width_mm`. Nincs `request_id`; ha a mostani értékek már a kértek, a válasz siker, ezért a kérés megismételhető. A válasz: `{"dimensions": {…}}`.
+
+## Zárolás és feloldás
+
+A `docs/spec-04-raktari-kepernyok.md` M10 képernyőjéhez. A „Betárolás, új cikkek, áthelyezés” fejezet közös szabályai (jogok, 404, `cikk`, `obstacle`, `request_id`, a hely hibái) itt is érvényesek.
+
+| Oldal | Hozzáférés | Sablon | Változók a `$currentUser` mellett |
+|---|---|---|---|
+| `GET /m/blocks` | `transfer.confirm`, `stock.block` | `mobile/blocks` | – |
+| `GET /m/blocks/new` | `stock.block` | `mobile/block-start` | – |
+| `GET /m/blocks/{id}` | `transfer.confirm`, `stock.block` | `mobile/block` | `$taskId` |
+
+### Olvasás
+
+| Végpont | Hozzáférés | Válasz (`data`) |
+|---|---|---|
+| `GET /api/blocks` | `transfer.confirm`, `stock.block` | `{"tasks": […]}`, a nyitott zárolások és feloldások, a legrégebbi elöl |
+| `GET /api/blocks/{id}` | mint fent | egy feladat, lezárt is; áthelyezési vagy más feladatra 404 `TASK_NOT_FOUND` |
+| `GET /api/blocks/target?source=…&code=…` | `stock.block` | az indítás adatai a beolvasott hely és cikk alapján |
+
+**Feladat.** A `cikk` mezői mellett, a listában és az adatlapon is:
+
+```json
+{"id": 15, "type": "BLOCK", "status": "PENDING", "quantity": 5, "source": "A-01-01", "target": "Z-01",
+ "source_status": "AVAILABLE", "target_status": "DAMAGED",
+ "started_by": "Trouble Tímea", "created_at": "2026-12-28T09:10:00Z"}
+```
+
+A `type` értéke `BLOCK` vagy `UNBLOCK`; a `status` értéke `PENDING`, `COMPLETED` vagy `CANCELLED`. Az adatlapon még `obstacle`: az igazolás akadálya, a célhelyet helyesnek véve; lezárt feladatnál `null`.
+
+**Az indítás adatai.** A kódot az indítással azonos szabállyal oldja fel, hibái is azok (`LOCATION_NOT_FOUND`, `LOCATION_WRONG_TYPE`, üres helynél `INSUFFICIENT_STOCK`, `ITEM_NOT_FOUND`, `ITEM_AMBIGUOUS`). Azonosított cikknél a válasz 200. A `cikk` mezői mellett:
+
+```json
+{"type": "UNBLOCK", "source": "Z-01",
+ "stock": [{"stock_status": "DAMAGED", "quantity": 5, "reserved_quantity": 0, "free_quantity": 5}],
+ "target": "A-01-01", "locations": [], "obstacle": null}
+```
+
+- A `type` a `source` típusából adódik: `STORAGE` és `NEW_PART` helynél `BLOCK`, `BLOCKED` helynél `UNBLOCK`.
+- A `stock` a cikk készletsorai a helyen, állapotonként; üres, ha a cikk nem itt áll (ekkor az `obstacle` `INSUFFICIENT_STOCK`).
+- A `target` feloldásnál a cikk standard helye, egyébként `null`. A `locations` a választható helyek vonalkódja: zárolásnál a `BLOCKED`, standard hely nélküli cikk feloldásánál a `NEW_PART` helyek, a kolli kipakolásánál használt szabállyal; egyébként üres.
+- Az `obstacle` az indítás akadálya, a `locations` helyei nélkül vizsgálva; feloldásnál a cikk standard helyének akadálya is, mert az a cél. `INSUFFICIENT_STOCK` csak akkor, ha egyik állapotban sincs szabad darab.
+
+### Írás
+
+| Végpont | Hozzáférés | Törzs a `request_id` mellett | Főbb hibák |
+|---|---|---|---|
+| `POST /api/blocks` | `stock.block` | `source`, `item_code`, `source_status`, `quantity`, `target`, `target_status` (`DAMAGED` vagy `ON_HOLD`) | `INSUFFICIENT_STOCK` (`details.free`), `ITEM_HAS_NO_FIT_REPORT`, `ITEM_IN_TRANSFER`, `LOCATION_HAS_OTHER_ITEM`, a hely hibái |
+| `POST /api/unblocks` | `stock.block` | `source`, `item_code`, `source_status`, `quantity`, `target` (csak standard hely nélküli cikknél, egyébként elhagyandó) | mint fent, továbbá `ITEM_HAS_NO_LOCATION`, `ITEM_STATUS_NOT_ALLOWED` |
+| `POST /api/blocks/{id}/confirm` | `transfer.confirm`, `stock.block` | `target` | `WRONG_LOCATION` (`details.expected_location`), `TASK_CLOSED`, `TASK_WRONG_TYPE`, `ITEM_HAS_NO_FIT_REPORT`, `ITEM_IN_TRANSFER`, a hely hibái |
+| `POST /api/unblocks/{id}/confirm` | `transfer.confirm`, `stock.block` | `target` | mint fent, továbbá `ITEM_STATUS_NOT_ALLOWED`; `WRONG_LOCATION` akkor is, ha a cikk közben standard helyet kapott |
+| `POST /api/blocks/{id}/cancel` | `stock.block` | – (mindkét feladatfajtához) | `TASK_CLOSED`, `TASK_WRONG_TYPE` |
+
+Az indítás válaszának `task_id` mezője az új feladat; készletmozgás csak az igazoláskor készül. Ismeretlen `source_status` vagy `target_status` érték 422 `INVALID_INPUT`.

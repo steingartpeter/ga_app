@@ -17,6 +17,7 @@ use App\Domain\Shared\RequestRepository;
 use App\Domain\User\PasswordHasher;
 use App\Domain\User\UserServices;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\BlockingController;
 use App\Http\Controllers\NewPartController;
 use App\Http\Controllers\NoFitReportController;
 use App\Http\Controllers\NoticeController;
@@ -71,6 +72,7 @@ final readonly class HttpServices
             new NewPartController($warehouse),
             new NoFitReportController($warehouse),
             new TransferController($warehouse),
+            new BlockingController($warehouse),
         );
         $errors = self::errors(new Logger("{$config['storage_root']}/logs", 'web'));
 

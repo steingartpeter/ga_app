@@ -12,5 +12,6 @@ $screenPermissions = [
     Permission::TransferStart,
     Permission::TransferConfirm,
     Permission::TransferManage,
+    Permission::StockBlock,
 ];
 require __DIR__ . '/screen_frame.php';

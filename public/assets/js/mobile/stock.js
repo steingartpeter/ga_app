@@ -1,5 +1,6 @@
 /*
- * A kipakolás, a betárolás, a jelzések, az új cikkek és az áthelyezések közös elemei: cikk, teendő, akadály, szabad helyek.
+ * A kipakolás, a betárolás, a jelzések, az új cikkek, az áthelyezések és a zárolások közös elemei: cikk, teendő, akadály,
+ * szabad helyek.
  */
 import { el, leave, pieces } from '../core/dom.js';
 import { clearMessage, showError } from '../core/message.js';
@@ -16,6 +17,14 @@ export const itemLines = (item) => [
 
 /** A soron következő teendő, nagy betűvel. */
 export const goal = (text, ...values) => el('div', { class: 'goal' }, el('p', {}, text), ...values.map((value) => el('strong', {}, value)));
+
+const STOCK_STATUSES = { AVAILABLE: 'Ép', DAMAGED: 'Sérült', ON_HOLD: 'Visszatartott' };
+export const stockStatus = (status) => STOCK_STATUSES[status] ?? status;
+
+/** Zárolt helyről feloldás, máshonnan zárolás indul. */
+export const blockName = (type) => (type === 'UNBLOCK' ? 'Feloldás' : 'Zárolás');
+/** A zárolt oldal állapota: zárolásnál ilyen lesz, feloldásnál ilyen volt. */
+export const blockedStatus = ({ type, source_status: source, target_status: target }) => stockStatus(type === 'UNBLOCK' ? source : target);
 
 export function dimensionsText(dimensions) {
     if (dimensions === null) {
@@ -41,6 +50,10 @@ export function problemAction({ code, details }) {
     }
     if (code === 'ITEM_IN_TRANSFER' && details?.task_id !== undefined && TRANSFER_PERMISSIONS.some(can)) {
         return { label: 'Áthelyezés megnyitása', run: () => leave(`/m/transfers/${details.task_id}`) };
+    }
+    // A hibából nem derül ki, melyik feladat akadályoz: a nyitott zárolások listája mutatja meg.
+    if (code === 'OPEN_TASK_ON_LOCATION' && can('stock.block')) {
+        return { label: 'Nyitott zárolások', run: () => leave('/m/blocks') };
     }
     return null;
 }

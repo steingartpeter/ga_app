@@ -870,6 +870,7 @@ final readonly class StockMovementService
             throw new ValidationException(
                 ErrorCode::InvalidInput,
                 'A zárolt áru állapota csak sérült vagy visszatartott lehet.',
+                ['field' => 'target_status'],
             );
         }
         $payload = [
@@ -900,8 +901,7 @@ final readonly class StockMovementService
             $this->locks->stock($ownerId, [$itemId], [$source->id]);
             $context = $this->locks->items($ownerId, [$itemId])[$itemId];
 
-            $this->rules->assertMovable($context);
-            $this->rules->assertSource($source);
+            $this->rules->assertBlockSource($context, $source);
             $this->rules->assertUnassignedTarget($target, LocationType::Blocked, $context->item);
             $row = $this->rules->assertFreeQuantity(
                 $this->stock->lockByKey($ownerId, $itemId, $source->id, $sourceStatus),
@@ -933,9 +933,7 @@ final readonly class StockMovementService
             [$task, $locked, $context] = $this->lockOpenTask($actor, $taskId, [TaskType::Block]);
             $target = $locked[$task->targetLocationId];
             $this->rules->assertScanned($target, $blockedBarcode);
-            $this->rules->assertMovable($context);
-            $this->rules->assertSource($locked[$task->sourceLocationId]);
-            $this->rules->assertUnassignedTarget($target, LocationType::Blocked, $context->item);
+            $this->rules->assertBlockConfirmable($context, $locked[$task->sourceLocationId], $target);
 
             return $this->completeReservedTask($request, $actor, $task, $target, MovementType::Block);
         });
@@ -984,9 +982,7 @@ final readonly class StockMovementService
             if ($targetBarcode === null) {
                 self::assertAssignmentUnchanged($context, $targetId);
             }
-            $this->rules->assertMovable($context);
-            $this->rules->assertSource($source);
-            self::assertUnblockable($context);
+            $this->rules->assertUnblockSource($context, $source);
             $this->rules->assertPutawayTarget($context, $target);
             $row = $this->rules->assertFreeQuantity(
                 $this->stock->lockByKey($ownerId, $itemId, $source->id, $sourceStatus),
@@ -1025,19 +1021,7 @@ final readonly class StockMovementService
             [$task, $locked, $context] = $this->lockOpenTask($actor, $taskId, [TaskType::Unblock]);
             $target = $locked[$task->targetLocationId];
             $this->rules->assertScanned($target, $targetBarcode);
-            $this->rules->assertMovable($context);
-            $this->rules->assertSource($locked[$task->sourceLocationId]);
-            self::assertUnblockable($context);
-            if ($context->assignment !== null && $target->type === LocationType::NewPart) {
-                $barcode = $this->locations->find($context->assignment->locationId)?->barcode;
-                throw new ConflictException(
-                    ErrorCode::WrongLocation,
-                    "A cikk időközben standard tárhelyet kapott: {$barcode}. A feloldást le kell mondani, "
-                    . 'majd újra kell indítani.',
-                    ['expected_location' => $barcode],
-                );
-            }
-            $this->rules->assertPutawayTarget($context, $target);
+            $this->rules->assertUnblockConfirmable($context, $locked[$task->sourceLocationId], $target);
 
             return $this->completeReservedTask($request, $actor, $task, $target, MovementType::Unblock);
         });
@@ -1634,16 +1618,6 @@ final readonly class StockMovementService
     {
         if ($context->assignment?->locationId !== $locationId) {
             throw new RetryTransaction('A cikk tárhelye időközben megváltozott.');
-        }
-    }
-
-    private static function assertUnblockable(ItemContext $context): void
-    {
-        $status = $context->item->status;
-        if ($status === ItemStatus::Discontinued
-            || ($status === ItemStatus::PhasingOut && $context->assignment === null)
-        ) {
-            throw StockRules::itemStatusNotAllowed($context, 'nem oldható fel');
         }
     }
 

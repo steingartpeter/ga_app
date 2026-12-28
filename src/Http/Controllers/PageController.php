@@ -137,6 +137,21 @@ final readonly class PageController
         return $this->show($context, 'mobile/transfer', 'Áthelyezés', ['taskId' => $context->parameters['id']]);
     }
 
+    public function blocks(Context $context): Response
+    {
+        return $this->show($context, 'mobile/blocks', 'Zárolás és feloldás');
+    }
+
+    public function blockStart(Context $context): Response
+    {
+        return $this->show($context, 'mobile/block-start', 'Zárolás vagy feloldás indítása');
+    }
+
+    public function block(Context $context): Response
+    {
+        return $this->show($context, 'mobile/block', 'Zárolás vagy feloldás', ['taskId' => $context->parameters['id']]);
+    }
+
     /** @param array<string, mixed> $data */
     private function show(Context $context, string $template, string $title, array $data = []): Response
     {

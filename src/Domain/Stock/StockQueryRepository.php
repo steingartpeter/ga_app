@@ -8,8 +8,8 @@ use App\Core\QueryRepository;
 use App\Domain\Location\LocationType;
 
 /**
- * A betárolás, az új cikkek, a jelzések és az áthelyezések megjelenítendő adatai. Nem zárol és nem ír; a tulajdonosi
- * szűrő mindig a hívótól jön, NULL esetén mindegyik tulajdonos látszik.
+ * A betárolás, az új cikkek, a jelzések, az áthelyezések és a zárolások megjelenítendő adatai. Nem zárol és nem ír; a
+ * tulajdonosi szűrő mindig a hívótól jön, NULL esetén mindegyik tulajdonos látszik.
  */
 final class StockQueryRepository extends QueryRepository
 {
@@ -241,6 +241,38 @@ final class StockQueryRepository extends QueryRepository
              WHERE t.task_type = 'FULL' AND "
                 . ($taskId === null ? "t.status IN ('PENDING', 'IN_PROGRESS')" : 't.id = :task_id') . "{$filter}
              ORDER BY t.no_fit_report_id IS NULL, t.started_at, t.id",
+            $parameters,
+        );
+    }
+
+    /**
+     * Zárolási és feloldási feladatok.
+     *
+     * @param list<int>|null $ownerIds
+     * @param int|null $taskId NULL: a nyitottak, a legrégebbi elöl; megadva lezárt is lehet
+     * @return list<array<string, mixed>>
+     */
+    public function blockingTasks(?array $ownerIds, ?int $taskId = null): array
+    {
+        [$filter, $parameters] = self::ownerFilter('t.owner_id', $ownerIds);
+        if ($taskId !== null) {
+            $parameters['task_id'] = $taskId;
+        }
+
+        return $this->all(
+            'SELECT t.id, t.task_type AS type, t.status, t.quantity, ' . self::ITEM . ', ' . self::ITEM_DIMENSIONS . ",
+                    t.source_location_id, source.barcode AS source, t.target_location_id, target.barcode AS target,
+                    t.source_stock_status AS source_status, t.target_stock_status AS target_status,
+                    starter.display_name AS started_by, t.started_at AS created_at
+             FROM transfer_tasks t
+             JOIN items i ON i.id = t.item_id
+             JOIN owners w ON w.id = t.owner_id
+             JOIN locations source ON source.id = t.source_location_id
+             JOIN locations target ON target.id = t.target_location_id
+             JOIN users starter ON starter.id = t.started_by
+             WHERE t.task_type IN ('BLOCK', 'UNBLOCK') AND "
+                . ($taskId === null ? "t.status IN ('PENDING', 'IN_PROGRESS')" : 't.id = :task_id') . "{$filter}
+             ORDER BY t.started_at, t.id",
             $parameters,
         );
     }

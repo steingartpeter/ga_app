@@ -46,6 +46,11 @@ const OPERATIONS = Object.entries({
     'transfers/ID/change-target': 'Áthelyezés célhelyének módosítása',
     'transfers/ID/previous-target-empty': 'Korábbi célhely ürességének igazolása',
     'transfers/ID/cancel': 'Áthelyezés lemondása',
+    'blocks': 'Zárolás indítása',
+    'unblocks': 'Feloldás indítása',
+    'blocks/ID/confirm': 'Zárolás igazolása',
+    'unblocks/ID/confirm': 'Feloldás igazolása',
+    'blocks/ID/cancel': 'Zárolás vagy feloldás lemondása',
 }).map(([path, name]) => ({ pattern: new RegExp(`^/api/${path.replace('ID', '[1-9][0-9]*')}$`), name }));
 const operationName = (path) => OPERATIONS.find(({ pattern }) => pattern.test(path))?.name;
 

@@ -13,6 +13,10 @@ final class TransferTaskRepository extends Repository
             previous_target_location_id, source_stock_status, target_stock_status, quantity, status,
             no_fit_report_id, executor_id
         FROM transfer_tasks';
+    private const string OPEN_AT_LOCATION = " WHERE status IN ('PENDING', 'IN_PROGRESS')
+               AND (source_location_id = :source OR target_location_id = :target
+                    OR previous_target_location_id = :previous)
+             ORDER BY id";
 
     public function find(int $id): ?TransferTask
     {
@@ -42,10 +46,10 @@ final class TransferTaskRepository extends Repository
     /** Zárolás nélkül, csak megjelenítéshez. @return list<TransferTask> azonosító szerint */
     public function findOpenForLocation(int $locationId): array
     {
-        return array_values(array_filter(
-            array_map($this->find(...), $this->openIdsForLocation($locationId)),
-            static fn (?TransferTask $task): bool => $task?->status->isOpen() === true,
-        ));
+        return array_map(TransferTask::fromRow(...), $this->execute(
+            self::SELECT . self::OPEN_AT_LOCATION,
+            ['source' => $locationId, 'target' => $locationId, 'previous' => $locationId],
+        )->fetchAll(PDO::FETCH_ASSOC));
     }
 
     /** A feladatot megkezdő dolgozó megjelenített neve. */
@@ -71,11 +75,7 @@ final class TransferTaskRepository extends Repository
     public function openIdsForLocation(int $locationId): array
     {
         return $this->ids(
-            "SELECT id FROM transfer_tasks
-             WHERE status IN ('PENDING', 'IN_PROGRESS')
-               AND (source_location_id = :source OR target_location_id = :target
-                    OR previous_target_location_id = :previous)
-             ORDER BY id",
+            'SELECT id FROM transfer_tasks' . self::OPEN_AT_LOCATION,
             ['source' => $locationId, 'target' => $locationId, 'previous' => $locationId],
         );
     }

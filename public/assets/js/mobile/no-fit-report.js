@@ -140,7 +140,7 @@ async function resolve() {
             nextStep();
             picker.reject(chosen, error);
         } else {
-            sayError(error);
+            sayError(error, { action: problemAction(error) });
         }
     }
 }

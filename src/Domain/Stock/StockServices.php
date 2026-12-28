@@ -48,6 +48,8 @@ final readonly class StockServices
         $locks = new StockLocks($locations, $stock, $tasks, $reports, $assignments, $items);
         $codes = new ScannedCodes($locations, $items);
         $reads = new StockReads($stock, $tasks, $reports, $assignments);
+        $queries = new StockQueryRepository($pdo);
+        $readRules = new StockRules($reads, $stock, $locations, $items);
         $closureCheck = new ItemClosureCheck($locks, $locations, $picking, $orders, $inbound, $inventory);
 
         return new self(
@@ -74,9 +76,10 @@ final readonly class StockServices
             ),
             new ItemService($transactions, $items, $owners, $locks, $closureCheck, $audit),
             new StockOverview(
-                new StockQueryRepository($pdo),
+                $queries,
                 $reads,
-                new StockRules($reads, $stock, $locations, $items),
+                $readRules,
+                new UsableLocations($queries, $readRules),
                 $codes,
                 $stock,
                 $locations,

@@ -54,5 +54,11 @@ return [
             'description' => 'Méretek felvétele és standard hely kijelölése.',
             'permissions' => [Permission::AssignmentCreate],
         ],
+        [
+            'path' => '/m/blocks',
+            'label' => 'Zárolás és feloldás',
+            'description' => 'Sérült vagy visszatartott áru zárolása, zárolt áru feloldása.',
+            'permissions' => [Permission::TransferConfirm, Permission::StockBlock],
+        ],
     ],
 ];

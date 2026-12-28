@@ -9,6 +9,7 @@ use App\Core\Router;
 use App\Core\Surface;
 use App\Domain\User\Permission;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\BlockingController;
 use App\Http\Controllers\NewPartController;
 use App\Http\Controllers\NoFitReportController;
 use App\Http\Controllers\NoticeController;
@@ -36,6 +37,7 @@ final class Routes
         NewPartController $newParts,
         NoFitReportController $reports,
         TransferController $transfers,
+        BlockingController $blocking,
     ): void {
         $manage = Access::permission(Permission::UserManage);
         $receive = Access::permission(Permission::ReceiptConfirm);
@@ -48,6 +50,8 @@ final class Routes
         $manageTransfer = Access::permission(Permission::TransferManage);
         $confirmTransfer = Access::permission(Permission::TransferConfirm);
         $anyTransfer = Access::permission(Permission::TransferConfirm, Permission::TransferStart, Permission::TransferManage);
+        $block = Access::permission(Permission::StockBlock);
+        $confirmOrBlock = Access::permission(Permission::TransferConfirm, Permission::StockBlock);
         $anyone = Access::authenticated();
         $evenTemporary = Access::authenticated(withTemporaryPassword: true);
 
@@ -72,6 +76,9 @@ final class Routes
         $router->add('GET', '/m/transfers', $anyTransfer, $pages->transfers(...));
         $router->add('GET', '/m/transfers/new', $startTransfer, $pages->transferStart(...));
         $router->add('GET', '/m/transfers/{id}', $anyTransfer, $pages->transfer(...));
+        $router->add('GET', '/m/blocks', $confirmOrBlock, $pages->blocks(...));
+        $router->add('GET', '/m/blocks/new', $block, $pages->blockStart(...));
+        $router->add('GET', '/m/blocks/{id}', $confirmOrBlock, $pages->block(...));
 
         $router->add('POST', '/api/login', Access::public(), $auth->login(...));
         $router->add('POST', '/api/logout', $evenTemporary, $auth->logout(...));
@@ -120,6 +127,7 @@ final class Routes
             Permission::PutawayConfirm,
             Permission::PutawayResolve,
             Permission::TransferStart,
+            Permission::StockBlock,
         ), $putaway->location(...));
         $router->add('GET', '/api/locations/free', Access::permission(
             Permission::AssignmentCreate,
@@ -152,5 +160,14 @@ final class Routes
         $router->add('POST', '/api/transfers/{id}/change-target', $manageTransfer, $transfers->changeTarget(...));
         $router->add('POST', '/api/transfers/{id}/previous-target-empty', $confirmTransfer, $transfers->previousTargetEmpty(...));
         $router->add('POST', '/api/transfers/{id}/cancel', $manageTransfer, $transfers->cancel(...));
+
+        $router->add('GET', '/api/blocks', $confirmOrBlock, $blocking->index(...));
+        $router->add('GET', '/api/blocks/target', $block, $blocking->target(...));
+        $router->add('GET', '/api/blocks/{id}', $confirmOrBlock, $blocking->show(...));
+        $router->add('POST', '/api/blocks', $block, $blocking->startBlock(...));
+        $router->add('POST', '/api/unblocks', $block, $blocking->startUnblock(...));
+        $router->add('POST', '/api/blocks/{id}/confirm', $confirmOrBlock, $blocking->confirmBlock(...));
+        $router->add('POST', '/api/unblocks/{id}/confirm', $confirmOrBlock, $blocking->confirmUnblock(...));
+        $router->add('POST', '/api/blocks/{id}/cancel', $block, $blocking->cancel(...));
     }
 }

@@ -82,6 +82,9 @@ main {
 .entry-row button { flex: none; }
 .segments { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
 .segments:has(> button:not([hidden])) { grid-template-columns: repeat(3, 1fr); gap: var(--space-2); }
+/* Hosszabb feliratok: keskeny képernyőn egymás alá kerülnek. */
+.segments-wide { grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: var(--space-2); }
+.segments-wide .choice { gap: var(--space-1); }
 .segments > button { padding: 0 var(--space-1); }
 .segments .choice {
     justify-content: center;

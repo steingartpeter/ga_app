@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Domain\Stock;
 
 use App\Domain\Item\Item;
-use App\Domain\Location\Location;
 use App\Domain\Location\LocationRepository;
 use App\Domain\Location\LocationType;
 use LogicException;
@@ -16,12 +15,11 @@ use LogicException;
  */
 final readonly class ReceiptTargets
 {
-    private const int LOCATIONS = 10;
-
     public function __construct(
         private StockQueryRepository $queries,
         private StockReads $reads,
         private StockRules $rules,
+        private UsableLocations $usable,
         private LocationRepository $locations,
     ) {
     }
@@ -39,7 +37,7 @@ final readonly class ReceiptTargets
         $blocked = [
             'target_type' => LocationType::Blocked->value,
             'target' => null,
-            'locations' => $this->usable($item, LocationType::Blocked),
+            'locations' => $this->usable->for($item, LocationType::Blocked),
             'obstacle' => Obstacle::of($assertPackage),
         ];
 
@@ -98,7 +96,7 @@ final readonly class ReceiptTargets
         return [
             'target_type' => ($standard === null ? LocationType::NewPart : LocationType::Storage)->value,
             'target' => $standard?->barcode,
-            'locations' => $standard === null ? $this->usable($context->item, LocationType::NewPart) : [],
+            'locations' => $standard === null ? $this->usable->for($context->item, LocationType::NewPart) : [],
             'obstacle' => Obstacle::of(function () use ($context, $standard, $assertPackage): void {
                 if ($standard === null) {
                     $this->rules->assertMovable($context);
@@ -108,19 +106,5 @@ final readonly class ReceiptTargets
                 $assertPackage();
             }),
         ];
-    }
-
-    /** @return list<string> a cikkhez most használható, összerendelés nélküli helyek vonalkódja */
-    private function usable(Item $item, LocationType $type): array
-    {
-        $usable = [];
-        foreach ($this->queries->unassignedCandidates($type, $item->ownerId, $item->id, self::LOCATIONS) as $row) {
-            $location = Location::fromRow($row);
-            if (Obstacle::of(fn () => $this->rules->assertUnassignedTarget($location, $type, $item)) === null) {
-                $usable[] = $location->barcode;
-            }
-        }
-
-        return $usable;
     }
 }

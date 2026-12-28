@@ -18,7 +18,7 @@ use App\Domain\User\Permission;
 use LogicException;
 
 /**
- * Lekérdezések a betárolás, az új cikkek, a jelzések és az áthelyezések képernyőihez (docs/api.md).
+ * Lekérdezések a betárolás, az új cikkek, a jelzések, az áthelyezések és a zárolások képernyőihez (docs/api.md).
  *
  * Nem zárol és nem ír, ezért csak tájékoztat: a könyvelés mindent újra ellenőriz. Az akadályokat (obstacle) ugyanaz a
  * StockRules állapítja meg, mint a könyvelést. Az idegen és a nem létező rekord válasza azonos.
@@ -34,6 +34,7 @@ final readonly class StockOverview
         private StockQueryRepository $queries,
         private StockReads $reads,
         private StockRules $rules,
+        private UsableLocations $usable,
         private ScannedCodes $codes,
         private StockRepository $stock,
         private LocationRepository $locations,
@@ -44,7 +45,12 @@ final readonly class StockOverview
     /** Egy hely tartalma. @return array<string, mixed> */
     public function location(Actor $actor, string $barcode): array
     {
-        $actor->requireAny(Permission::PutawayConfirm, Permission::PutawayResolve, Permission::TransferStart);
+        $actor->requireAny(
+            Permission::PutawayConfirm,
+            Permission::PutawayResolve,
+            Permission::TransferStart,
+            Permission::StockBlock,
+        );
         $owners = self::owners($actor);
         $location = $this->codes->location($actor, Input::text($barcode, 'Tárhely'));
         $assigned = $this->queries->assignedItem($owners, $location->id);
@@ -221,7 +227,102 @@ final readonly class StockOverview
         return self::pick(self::SCANNED_ITEM, $transfer);
     }
 
+    // ---------------------------------------------------------------- Zárolás és feloldás
+
+    /** A nyitott zárolások és feloldások, a legrégebbi elöl. @return list<array<string, mixed>> */
+    public function blockingTasks(Actor $actor): array
+    {
+        $actor->requireAny(Permission::TransferConfirm, Permission::StockBlock);
+
+        return array_map(self::blockingOf(...), $this->queries->blockingTasks(self::owners($actor)));
+    }
+
+    /** Egy zárolás vagy feloldás, lezárt is, az igazolás akadályával. @return array<string, mixed> */
+    public function blockingTask(Actor $actor, int $taskId): array
+    {
+        $actor->requireAny(Permission::TransferConfirm, Permission::StockBlock);
+        $task = $this->queries->blockingTasks(self::owners($actor), $taskId)[0]
+            ?? throw new NotFoundException(ErrorCode::TaskNotFound, 'A feladat nem található.');
+
+        return self::blockingOf($task) + [
+            'obstacle' => TaskStatus::from($task['status'])->isOpen() ? $this->confirmationObstacle($task) : null,
+        ];
+    }
+
+    /**
+     * A beolvasott hely és cikk alapján induló művelet. A hely típusa dönt: standard és új cikk helyről zárolás, zárolt
+     * helyről feloldás indul.
+     *
+     * @return array<string, mixed>
+     */
+    public function blockingTarget(Actor $actor, string $sourceBarcode, string $itemCode): array
+    {
+        $actor->requireAny(Permission::StockBlock);
+        $owners = self::owners($actor);
+        $sourceBarcode = Input::text($sourceBarcode, 'Forráshely');
+        $itemCode = Input::text($itemCode, 'Cikk');
+        [$source, $ownerId] = $this->codes->source(
+            $actor,
+            $sourceBarcode,
+            LocationType::Storage,
+            LocationType::NewPart,
+            LocationType::Blocked,
+        );
+        $itemId = $this->codes->itemId($ownerId, $itemCode);
+        $item = $this->visibleItem($owners, $itemId);
+        $context = $this->reads->item(self::itemOf($item));
+        $isBlock = $source->type !== LocationType::Blocked;
+        $standard = $isBlock || $context->assignment === null
+            ? null
+            : $this->locationById($context->assignment->locationId);
+        $rows = array_values(array_filter(
+            $this->queries->stockAt($owners, $source->id),
+            static fn (array $row): bool => $row['item_id'] === $itemId,
+        ));
+
+        return self::pick(self::ITEM, $item) + [
+            'type' => ($isBlock ? TaskType::Block : TaskType::Unblock)->value,
+            'source' => $source->barcode,
+            'stock' => array_map(
+                static fn (array $row): array
+                    => self::pick(['stock_status', 'quantity', 'reserved_quantity', 'free_quantity'], $row),
+                $rows,
+            ),
+            'target' => $standard?->barcode,
+            'locations' => match (true) {
+                $isBlock => $this->usable->for($context->item, LocationType::Blocked),
+                $standard === null => $this->usable->for($context->item, LocationType::NewPart),
+                default => [],
+            },
+            'obstacle' => Obstacle::of(function () use ($context, $source, $standard, $isBlock, $rows): void {
+                if ($isBlock) {
+                    $this->rules->assertBlockSource($context, $source);
+                } else {
+                    $this->rules->assertUnblockSource($context, $source);
+                }
+                if ($standard !== null) {
+                    $this->rules->assertPutawayTarget($context, $standard);
+                }
+                if (!array_any($rows, static fn (array $row): bool => $row['free_quantity'] > 0)) {
+                    throw StockRules::insufficient($source, 0, 1);
+                }
+            }),
+        ];
+    }
+
     // ---------------------------------------------------------------- Akadályok
+
+    /** Az igazolás akadálya, a célhelyet helyesnek véve. @param array<string, mixed> $task @return array<string, mixed>|null */
+    private function confirmationObstacle(array $task): ?array
+    {
+        $context = $this->reads->item(self::itemOf($task));
+        $source = $this->locationById($task['source_location_id']);
+        $target = $this->locationById($task['target_location_id']);
+
+        return Obstacle::of(fn () => $task['type'] === TaskType::Block->value
+            ? $this->rules->assertBlockConfirmable($context, $source, $target)
+            : $this->rules->assertUnblockConfirmable($context, $source, $target));
+    }
 
     /** @param array<string, mixed> $report @return array<string, mixed>|null */
     private function resolutionObstacle(array $report): ?array
@@ -342,6 +443,13 @@ final readonly class StockOverview
     {
         return self::pick(['id', 'status', ...self::ITEM, 'quantity', 'no_fit_report_id', 'package_id', 'package_number',
             'source', 'target', 'previous_target', 'executor_id', 'executor_name', 'started_by', 'created_at'], $row);
+    }
+
+    /** @param array<string, mixed> $row @return array<string, mixed> */
+    private static function blockingOf(array $row): array
+    {
+        return self::pick(['id', 'type', 'status', ...self::ITEM, 'quantity', 'source', 'target', 'source_status',
+            'target_status', 'started_by', 'created_at'], $row);
     }
 
     /** @param array<string, mixed> $row @return array<string, int>|null */
