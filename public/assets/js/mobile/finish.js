@@ -1,10 +1,11 @@
 import { confirmAction } from '../core/dialog.js';
 import { el, pieces } from '../core/dom.js';
 import { createScanner } from './scan.js';
-import { backLink, book, button, clearSaid, facts, noticeStatus, recordId, say, sayError, setTitle, startScreen } from './screen.js';
+import { backLink, book, button, clearSaid, facts, lineProgress, noticeStatus, recordId, say, sayError, setTitle, startScreen } from './screen.js';
 
 let shipment = null;
 let hasDifference = false;
+let isWaiting = false;
 const { content, refresh } = startScreen({
     async load(get) {
         const [data, differences] = await Promise.all([
@@ -19,7 +20,8 @@ const scanner = createScanner(content);
 const summary = el('div');
 const lists = el('div', { class: 'screen' });
 const finishButton = button('', finish, 'button-main');
-content.append(backLink(`/m/shipments/${recordId}`, 'Vissza a kollikhoz'), summary, lists, finishButton);
+const finishBar = el('div', { class: 'action-bar' }, finishButton);
+content.append(backLink(`/m/shipments/${recordId}`, 'Vissza a kollikhoz'), summary, lists, finishBar);
 
 const isReceiving = () => shipment.notices.some(({ status }) => status === 'RECEIVING');
 
@@ -29,11 +31,11 @@ function render(data) {
     summary.replaceChildren(facts(shipment.notices.map((notice) => [
         notice.owner_name, `${noticeStatus(notice.status)}, ${notice.arrived_count} / ${notice.package_count} kolli`,
     ])));
-    const { missing_packages: missing, packages_without_stock: untouched, lines, unknown_goods: unknown } = data.differences;
+    const { missing_packages: missing, packages_not_done: waiting, packages_without_stock: untouched, lines, unknown_goods: unknown } = data.differences;
     const packageRow = (each) => [el('strong', {}, each.package_number), el('span', {}, each.owner_name)];
     const groups = [
         group('Hiányzó kollik', missing, packageRow),
-        group('Átvett kollik könyvelés nélkül', untouched, packageRow),
+        group('Kész kollik betárolt áru nélkül', untouched, packageRow),
         group('Eltérő tételek', lines, (line) => [
             el('strong', {}, line.item_number), el('span', {}, line.item_name),
             el('span', {}, `Kolli: ${line.package_number}. ${difference(line)}`),
@@ -43,15 +45,25 @@ function render(data) {
         ]),
     ].filter((each) => each !== null);
     hasDifference = groups.length > 0;
-    lists.replaceChildren(...groups);
-    if (!hasDifference && isReceiving()) {
+    isWaiting = waiting.length > 0;
+    lists.replaceChildren(...(isWaiting ? waitingList(waiting) : []), ...groups);
+    if (!hasDifference && !isWaiting && isReceiving()) {
         lists.append(el('p', { class: 'message message-success' }, 'Minden egyezik.'));
     }
     finishButton.textContent = hasDifference ? 'Befejezés eltéréssel' : 'Átvétel befejezése';
-    finishButton.hidden = !isReceiving();
+    finishBar.hidden = !isReceiving() || isWaiting;
     if (shipment.notices.every(({ status }) => status === 'ANNOUNCED')) {
         lists.replaceChildren(el('p', { class: 'message' }, 'Ebből a szállítmányból még egyetlen kollit sem vettek át.'));
     }
+}
+
+/** Amíg van kipakolásra váró kolli, az átvétel nem fejezhető be. */
+function waitingList(packages) {
+    return [
+        el('p', { class: 'message message-warning' }, `Még ${packages.length} kolli kipakolásra vár. Az átvétel csak ezek után fejezhető be.`),
+        el('ul', { class: 'menu-cards' }, ...packages.map((each) => el('li', {}, el('a', { class: 'menu-card', href: `/m/packages/${each.id}` },
+            el('strong', {}, each.package_number), el('span', {}, lineProgress(each)), el('span', {}, each.owner_name))))),
+    ];
 }
 
 function group(title, rows, content) {
@@ -61,7 +73,7 @@ function group(title, rows, content) {
 
 function difference(line) {
     return [
-        `Várt: ${pieces(line.expected_quantity)}, átvett: ${pieces(line.received_quantity)}`,
+        `Várt: ${pieces(line.expected_quantity)}, betárolva: ${pieces(line.received_quantity)}`,
         ...(line.damaged_quantity > 0 ? [`sérült: ${pieces(line.damaged_quantity)}`] : []),
         ...(line.on_hold_quantity > 0 ? [`visszatartott: ${pieces(line.on_hold_quantity)}`] : []),
     ].join(', ');
@@ -87,7 +99,7 @@ async function finish() {
                 .map(({ id, owner_name: owner, status }) => `${owner}: ${noticeStatus(statuses.get(id) ?? status)}`);
             say(`${prefix}Az átvétel befejeződött. ${results.join('. ')}.`, { kind: 'success' });
             if (!isFresh) {
-                finishButton.hidden = true;
+                finishBar.hidden = true;
             }
         });
     } catch (error) {

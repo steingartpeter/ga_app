@@ -9,6 +9,9 @@ use App\Domain\Shared\Input;
 /** Egy darab mérete milliméterben és súlya grammban. */
 final readonly class ItemDimensions
 {
+    /** Az új értékek felső határa: a nagyobb biztosan elírás. */
+    public const int MAX = 999_999;
+
     public function __construct(
         public int $lengthMm,
         public int $widthMm,
@@ -19,6 +22,15 @@ final readonly class ItemDimensions
         Input::assertPositive($widthMm, 'Szélesség (mm)');
         Input::assertPositive($heightMm, 'Magasság (mm)');
         Input::assertPositive($weightG, 'Súly (g)');
+    }
+
+    /** Rögzítéskor; a már tárolt, esetleg nagyobb értékek a határ bevezetése után is olvashatók. */
+    public function assertWithinLimits(): void
+    {
+        Input::assertAtMost($this->lengthMm, self::MAX, 'Hosszúság (mm)');
+        Input::assertAtMost($this->widthMm, self::MAX, 'Szélesség (mm)');
+        Input::assertAtMost($this->heightMm, self::MAX, 'Magasság (mm)');
+        Input::assertAtMost($this->weightG, self::MAX, 'Súly (g)');
     }
 
     /** @return array<string, int> az items tábla oszlopai szerint */

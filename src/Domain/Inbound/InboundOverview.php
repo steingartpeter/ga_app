@@ -10,6 +10,7 @@ use App\Domain\Shared\Input;
 use App\Domain\Shared\NotFoundException;
 use App\Domain\Shared\Page;
 use App\Domain\Stock\PackageItemFinder;
+use App\Domain\Stock\ReceiptTargets;
 use App\Domain\User\Actor;
 use App\Domain\User\Permission;
 
@@ -24,7 +25,9 @@ final readonly class InboundOverview
         private InboundQueryRepository $queries,
         private CountPendingParts $countPending,
         private ItemRepository $items,
+        private NoticeRepository $notices,
         private PackageItemFinder $packageItems,
+        private ReceiptTargets $targets,
     ) {
     }
 
@@ -74,6 +77,42 @@ final readonly class InboundOverview
         ];
     }
 
+    /**
+     * A kipakolásra váró kollik, a legrégebben átvett elöl.
+     *
+     * @param string|null $number pontos kolliazonosító; több szállítmányban is előfordulhat
+     * @return array{packages: list<array<string, mixed>>, page: int, size: int, total: int}
+     */
+    public function waitingPackages(Actor $actor, ?string $number = null, Page $page = new Page()): array
+    {
+        $owners = self::owners($actor);
+        $number = $number === null ? null : Input::text($number, 'Kolliazonosító');
+
+        return [
+            'packages' => $this->queries->waitingPackages($owners, $number, $page),
+            'page' => $page->number,
+            'size' => $page->size,
+            'total' => $this->queries->countWaitingPackages($owners, $number),
+        ];
+    }
+
+    /**
+     * Beérkezett, betárolásra váró áru tulajdonosonként és cikkenként, az okmány szerint. Nem készlet.
+     *
+     * @return array{items: list<array<string, mixed>>, page: int, size: int, total: int}
+     */
+    public function pendingItems(Actor $actor, Page $page = new Page()): array
+    {
+        $owners = self::owners($actor);
+
+        return [
+            'items' => $this->queries->pendingItems($owners, $page),
+            'page' => $page->number,
+            'size' => $page->size,
+            'total' => $this->queries->countPendingItems($owners),
+        ];
+    }
+
     /** Egy avizó a kollijaival és azok haladásával. @return array<string, mixed> */
     public function notice(Actor $actor, int $noticeId): array
     {
@@ -102,11 +141,24 @@ final readonly class InboundOverview
         $package = $this->visiblePackage($owners, $packageId);
         $lines = $this->withoutCountPending($this->queries->lines($owners, $packageId));
 
-        return $package + ['items' => self::byItem($lines), 'lines' => self::withoutHiddenValue($actor, $lines)];
+        $items = self::byItem($lines);
+        $known = $this->items->findAll(array_column($items, 'item_id'));
+        $targets = $this->targets->ofPackage($packageId, array_map(
+            static fn (array $item): array => [
+                'item' => $known[$item['item_id']],
+                'advised' => $item['origin'] === 'ADVISED',
+            ],
+            $items,
+        ));
+
+        return $package + [
+            'items' => array_map(static fn (array $item): array => $item + $targets[$item['item_id']], $items),
+            'lines' => self::withoutHiddenValue($actor, $lines),
+        ];
     }
 
     /**
-     * A beolvasott cikk a kolliban, a tételei összesítve. A kódot a készletre vétel szabálya oldja fel, és a hibái is
+     * A beolvasott cikk a kolliban: a tételei összesítve, és hogy hová kell vinni. A kódot a készletre vétel szabálya oldja fel, és a hibái is
      * azonosak; ismert, de a kolliban nem szereplő cikknél a hiba a cikket is megnevezi.
      *
      * @return array<string, mixed>
@@ -117,14 +169,24 @@ final readonly class InboundOverview
         $package = $this->visiblePackage($owners, $packageId);
         $itemId = $this->packageItems->itemId($package['owner_id'], $packageId, Input::text($code, 'Cikk'));
         $lines = $this->queries->lines($owners, $packageId, $itemId);
-        if ($lines === []) {
-            $item = $this->items->find($itemId);
+        $item = $this->items->find($itemId);
+        if ($lines === [] || $item === null) {
             throw PackageItemFinder::notOnNotice(
                 ['known_item' => true, 'item_number' => $item?->itemNumber, 'item_name' => $item?->name],
             );
         }
 
-        return self::byItem($this->withoutCountPending($lines))[0];
+        $summary = self::byItem($this->withoutCountPending($lines))[0];
+
+        return $summary + $this->targets->of(
+            $item,
+            $summary['origin'] === 'ADVISED',
+            function () use ($package, $packageId): void {
+                $this->notices->find($package['notice_id'])
+                    ?->assertStatus(NoticeStatus::Receiving, NoticeStatus::Announced);
+                $this->notices->findPackage($packageId)?->assertArrived();
+            },
+        );
     }
 
     /** A kolli könyvelt átvételei, a javításuk kiválasztásához. @return list<array<string, mixed>> */
@@ -139,7 +201,7 @@ final readonly class InboundOverview
     /**
      * A szállítmány eltérései: a befejezés előtti figyelmeztetéshez és az eltérések lezárásához.
      *
-     * @return array{missing_packages: list<array<string, mixed>>, packages_without_stock: list<array<string, mixed>>, lines: list<array<string, mixed>>, unknown_goods: list<array<string, mixed>>}
+     * @return array{missing_packages: list<array<string, mixed>>, packages_not_done: list<array<string, mixed>>, packages_without_stock: list<array<string, mixed>>, lines: list<array<string, mixed>>, unknown_goods: list<array<string, mixed>>}
      */
     public function differences(Actor $actor, int $shipmentId): array
     {
@@ -150,6 +212,7 @@ final readonly class InboundOverview
 
         return [
             'missing_packages' => $this->queries->missingPackages($owners, $shipmentId),
+            'packages_not_done' => $this->queries->packagesNotDone($owners, $shipmentId),
             'packages_without_stock' => $this->queries->packagesWithoutStock($owners, $shipmentId),
             'lines' => self::withoutHiddenValue(
                 $actor,

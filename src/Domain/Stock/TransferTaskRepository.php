@@ -5,12 +5,13 @@ declare(strict_types=1);
 namespace App\Domain\Stock;
 
 use App\Core\Repository;
+use PDO;
 
 final class TransferTaskRepository extends Repository
 {
     private const string SELECT = 'SELECT id, task_type, owner_id, item_id, source_location_id, target_location_id,
             previous_target_location_id, source_stock_status, target_stock_status, quantity, status,
-            no_fit_report_id, putaway_operation_id, outstanding_location_id, outstanding_quantity, executor_id
+            no_fit_report_id, executor_id
         FROM transfer_tasks';
 
     public function find(int $id): ?TransferTask
@@ -25,6 +26,35 @@ final class TransferTaskRepository extends Repository
         $row = $this->row(self::SELECT . ' WHERE id = :id FOR UPDATE', ['id' => $id]);
 
         return $row === null ? null : TransferTask::fromRow($row);
+    }
+
+    /** Zárolás nélkül, csak megjelenítéshez. @param list<int> $itemIds @return list<TransferTask> azonosító szerint */
+    public function findOpenForItems(array $itemIds): array
+    {
+        [$list, $parameters] = self::inList('item', $itemIds);
+
+        return array_map(TransferTask::fromRow(...), $this->execute(
+            self::SELECT . " WHERE item_id IN ({$list}) AND status IN ('PENDING', 'IN_PROGRESS') ORDER BY id",
+            $parameters,
+        )->fetchAll(PDO::FETCH_ASSOC));
+    }
+
+    /** Zárolás nélkül, csak megjelenítéshez. @return list<TransferTask> azonosító szerint */
+    public function findOpenForLocation(int $locationId): array
+    {
+        return array_values(array_filter(
+            array_map($this->find(...), $this->openIdsForLocation($locationId)),
+            static fn (?TransferTask $task): bool => $task?->status->isOpen() === true,
+        ));
+    }
+
+    /** A feladatot megkezdő dolgozó megjelenített neve. */
+    public function executorName(int $id): ?string
+    {
+        return $this->row(
+            'SELECT u.display_name FROM transfer_tasks t JOIN users u ON u.id = t.executor_id WHERE t.id = :id',
+            ['id' => $id],
+        )['display_name'] ?? null;
     }
 
     /** @return list<int> */
@@ -44,18 +74,13 @@ final class TransferTaskRepository extends Repository
             "SELECT id FROM transfer_tasks
              WHERE status IN ('PENDING', 'IN_PROGRESS')
                AND (source_location_id = :source OR target_location_id = :target
-                    OR previous_target_location_id = :previous OR outstanding_location_id = :outstanding)
+                    OR previous_target_location_id = :previous)
              ORDER BY id",
-            [
-                'source' => $locationId,
-                'target' => $locationId,
-                'previous' => $locationId,
-                'outstanding' => $locationId,
-            ],
+            ['source' => $locationId, 'target' => $locationId, 'previous' => $locationId],
         );
     }
 
-    /** @param NoFitReport|null $report a kivételes betárolás jelzése, a könyvelt művelettel együtt */
+    /** @param int|null $reportId a „nem fér el” jelzés, amelynek rendezése elindította */
     public function add(
         TaskType $type,
         int $ownerId,
@@ -66,17 +91,16 @@ final class TransferTaskRepository extends Repository
         StockStatus $targetStatus,
         int $quantity,
         int $userId,
-        ?NoFitReport $report = null,
-        ?int $putawayOperationId = null,
+        ?int $reportId = null,
         bool $unblockToNewPart = false,
     ): int {
         return $this->insert(
             'INSERT INTO transfer_tasks (task_type, owner_id, item_id, source_location_id, target_location_id,
                  source_stock_status, target_stock_status, unblock_to_new_part, quantity, started_by,
-                 no_fit_report_id, putaway_operation_id, outstanding_location_id, outstanding_quantity)
+                 no_fit_report_id)
              VALUES (:task_type, :owner_id, :item_id, :source_location_id, :target_location_id,
                  :source_stock_status, :target_stock_status, :unblock_to_new_part, :quantity, :started_by,
-                 :no_fit_report_id, :putaway_operation_id, :outstanding_location_id, :outstanding_quantity)',
+                 :no_fit_report_id)',
             [
                 'task_type' => $type->value,
                 'owner_id' => $ownerId,
@@ -88,10 +112,7 @@ final class TransferTaskRepository extends Repository
                 'unblock_to_new_part' => (int) $unblockToNewPart,
                 'quantity' => $quantity,
                 'started_by' => $userId,
-                'no_fit_report_id' => $report?->id,
-                'putaway_operation_id' => $putawayOperationId,
-                'outstanding_location_id' => $report?->receivingLocationId,
-                'outstanding_quantity' => $report?->quantity,
+                'no_fit_report_id' => $reportId,
             ],
         );
     }

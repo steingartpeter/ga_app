@@ -56,20 +56,19 @@ return static function (Suite $suite): void {
         $warehouse = $w->web()->http->warehouse;
         $owner = $w->owner('T1');
         $item = $w->stocked($owner, 'P-1', 'A', 3);
-        $w->location('R', 'RECEIVING');
         $w->location('B');
         $package = $w->package($owner, [[$item, 4]], arrived: false);
         $number = $w->column('SELECT package_number FROM inbound_packages WHERE id = ?', [$package])[0];
         $worker = $w->actor('warehouse_worker');
         $movements = $warehouse->stock()->movements;
-        $warehouse->inbound()->receiving->arrivePackage($worker, $id(), $w->shipmentOf($package), $number);
-        $movements->receive($worker, $id(), $package, 'P-1', 'R', 4);
+        $warehouse->inbound()->receiving->arrivePackage($worker, $id(), $w->shipmentOf($package), $number, $w->zone());
+        $movements->receive($worker, $id(), $package, 'P-1', 'A', 4);
         Assert::same(1, $warehouse->inbound()->overview->package($worker, $package)['received_line_count']);
 
         $task = $movements->startTransfer($w->actor('trouble_shooter'), $id(), $item, 'B')->taskId;
         $movements->pickUpTransfer($worker, $id(), $task, 'A');
         $movements->confirmTransfer($worker, $id(), $task, 'A', 'P-1', 'B', true);
-        Assert::same([3], $w->column("SELECT s.quantity FROM stock s JOIN locations l ON l.id = s.location_id WHERE l.barcode = 'B'"));
+        Assert::same([7], $w->column("SELECT s.quantity FROM stock s JOIN locations l ON l.id = s.location_id WHERE l.barcode = 'B'"));
     });
 
     $suite->integration('H1 Rendelési modul nélkül a foglalás és a feloldása hibával visszagördül, nem vész el csendben', static function (World $w) use ($id): void {
@@ -94,15 +93,15 @@ return static function (Suite $suite): void {
         $w->inbox()->put('minta.csv', Inbox::fixture('colli_list_two_shipments'));
         $w->inbox()->put('hibas.csv', Inbox::fixture('colli_list_two_shipments', [';4;620EUR' => ';4,5;620EUR']));
         $w->inbox()->run();
-        $w->location('R', 'RECEIVING');
+        $w->location('N', 'NEW_PART');
         $item = $w->item($t1, 'P-IDO');
         $package = $w->package($t1, [[$item, 5]]);
-        $receipt = $w->do('warehouse_worker', 'receive', $package, 'P-IDO', 'R', 3)->receiptId;
+        $receipt = $w->do('warehouse_worker', 'receive', $package, 'P-IDO', 'N', 3)->receiptId;
         $w->do('trouble_shooter', 'correctReceipt', $receipt, 2, 'Elírás');
         $w->do('warehouse_worker', 'reportUnknownGoods', $notice = $w->noticeOf($package), 'Doboz', 1);
         $goods = $w->column('SELECT id FROM inbound_unknown_goods')[0];
         $w->do('trouble_shooter', 'resolveUnknownGoods', $goods, 'Rendezve');
-        $w->do('warehouse_worker', 'finishReceiving', $w->shipmentOf($package));
+        $w->finishShipment($w->shipmentOf($package));
         $w->do('warehouse_manager', 'closeDiscrepancy', $notice, 'Rendben');
 
         $admin = $w->actor('admin');
@@ -121,7 +120,7 @@ return static function (Suite $suite): void {
         $names = array_values(array_unique(array_column($found, 0)));
         sort($names);
         Assert::same(
-            ['arrived_at', 'closed_at', 'corrected_at', 'created_at', 'finished_at', 'next_attempt_at', 'received_at', 'reported_at'],
+            ['arrived_at', 'closed_at', 'corrected_at', 'created_at', 'done_at', 'finished_at', 'next_attempt_at', 'received_at', 'reported_at'],
             $names,
             'Az ellenőrzött mezők',
         );

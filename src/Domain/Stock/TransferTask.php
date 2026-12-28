@@ -20,9 +20,6 @@ final readonly class TransferTask
         public int $quantity,
         public TaskStatus $status,
         public ?int $noFitReportId,
-        public ?int $putawayOperationId,
-        public ?int $outstandingLocationId,
-        public ?int $outstandingQuantity,
         public ?int $executorId,
     ) {
     }
@@ -45,9 +42,6 @@ final readonly class TransferTask
             (int) $row['quantity'],
             TaskStatus::from($row['status']),
             $int('no_fit_report_id'),
-            $int('putaway_operation_id'),
-            $int('outstanding_location_id'),
-            $int('outstanding_quantity'),
             $int('executor_id'),
         );
     }
@@ -59,13 +53,6 @@ final readonly class TransferTask
             $this->sourceLocationId,
             $this->targetLocationId,
             $this->previousTargetLocationId,
-            $this->outstandingLocationId,
         ], static fn (?int $id): bool => $id !== null));
-    }
-
-    /** Standard helyet foglal: célhelyként vagy még nem ellenőrzött korábbi célhelyként. */
-    public function holdsTarget(int $locationId): bool
-    {
-        return $this->targetLocationId === $locationId || $this->previousTargetLocationId === $locationId;
     }
 }

@@ -68,7 +68,7 @@ final readonly class PageController
     }
 
     /*
-     * Az átvétel oldalai csak keretek: adatot nem kérdeznek le, ezért nem létező azonosítónál is megjelennek. A 404-et a
+     * A raktári oldalak csak keretek: adatot nem kérdeznek le, ezért nem létező azonosítónál is megjelennek. A 404-et a
      * JSON-végpont adja, így a lejárt munkamenet mobilon helyben, az oldal elhagyása nélkül újítható meg.
      */
 
@@ -82,6 +82,11 @@ final readonly class PageController
         return $this->show($context, 'mobile/shipment', 'Szállítmány', ['shipmentId' => $context->parameters['id']]);
     }
 
+    public function unpack(Context $context): Response
+    {
+        return $this->show($context, 'mobile/unpack', 'Kipakolás');
+    }
+
     public function package(Context $context): Response
     {
         return $this->show($context, 'mobile/package', 'Kolli', ['packageId' => $context->parameters['id']]);
@@ -90,6 +95,46 @@ final readonly class PageController
     public function finish(Context $context): Response
     {
         return $this->show($context, 'mobile/finish', 'Átvétel befejezése', ['shipmentId' => $context->parameters['id']]);
+    }
+
+    public function putaway(Context $context): Response
+    {
+        return $this->show($context, 'mobile/putaway', 'Betárolás');
+    }
+
+    public function noFitReports(Context $context): Response
+    {
+        return $this->show($context, 'mobile/no-fit', '„Nem fér el” jelzések');
+    }
+
+    public function noFitReport(Context $context): Response
+    {
+        return $this->show($context, 'mobile/no-fit-report', '„Nem fér el” jelzés', ['reportId' => $context->parameters['id']]);
+    }
+
+    public function newParts(Context $context): Response
+    {
+        return $this->show($context, 'mobile/new-parts', 'Új cikkek');
+    }
+
+    public function newPart(Context $context): Response
+    {
+        return $this->show($context, 'mobile/new-part', 'Új cikk', ['itemId' => $context->parameters['id']]);
+    }
+
+    public function transfers(Context $context): Response
+    {
+        return $this->show($context, 'mobile/transfers', 'Áthelyezések');
+    }
+
+    public function transferStart(Context $context): Response
+    {
+        return $this->show($context, 'mobile/transfer-start', 'Áthelyezés indítása');
+    }
+
+    public function transfer(Context $context): Response
+    {
+        return $this->show($context, 'mobile/transfer', 'Áthelyezés', ['taskId' => $context->parameters['id']]);
     }
 
     /** @param array<string, mixed> $data */

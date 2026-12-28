@@ -20,15 +20,15 @@ Több készlettulajdonos (megbízó) közös raktárban tárolt autóalkatrész-
 | Fuvarozó | `carrier` | A szállítást végző partner, ő kapja a HU-adatfájlt. |
 | Cikk | `item` | Alkatrész; a cikkszám tulajdonosonként egyedi. |
 | Összerendelés | `location_assignment` | Egy tulajdonos egy cikkének és a standard tárhelyének tartós kapcsolata, készlettől függetlenül. |
-| Tárhely | `location` | Vonalkódos raktári hely, típussal (`RECEIVING`, `NEW_PART`, `STORAGE`, `PACKING`, `SHIPPING`, `BLOCKED`). |
+| Tárhely | `location` | Vonalkódos raktári hely, típussal (`RECEIVING`, `NEW_PART`, `STORAGE`, `PACKING`, `SHIPPING`, `BLOCKED`). A `RECEIVING` átvételi zóna: csak kollik állnak benne, készlet soha. |
 | Készlet | `stock` | Aktuális mennyiség tulajdonos + cikk + tárhely + HU + állapot szerint. |
 | Készletmozgás | `stock_movement` | Megváltoztathatatlan naplósor minden készletváltozásról. |
 | Handling unit | `handling_unit` (HU) | Azonosított szállítási egység (doboz, raklap). |
 
 ## Üzleti folyamatok
 
-1. **Beérkeztetés:** FTP-fájl → validálás → szállítmány-avizó → kolli átvétele → tételek készletre vétele `RECEIVING` helyre. Az eltérést rögzíteni kell. A fájl feldolgozása önmagában nem hoz létre készletet, csak a tételek készletre vétele.
-2. **Betárolás:** `RECEIVING` → `STORAGE`, a cikk és a tárhely szkennelésével. Standard tárhely nélküli cikk: `RECEIVING` → `NEW_PART` → `STORAGE`.
+1. **Beérkeztetés:** FTP-fájl → validálás → szállítmány-avizó → kolli lerakása az átvételi zónába (`RECEIVING`). Készlet eddig nem keletkezik.
+2. **Betárolás a kolliból:** kolli → cikk → darabszám → a cikk standard helye. A készlet itt, közvetlenül a célhelyen jön létre, és az okmánytól való eltérés is itt derül ki. Standard tárhely nélküli cikk: kolli → `NEW_PART` → `STORAGE`; sérült áru: kolli → `BLOCKED`. Utána „kolli kész”, majd a szállítmány befejezése.
 3. **Rendelés:** a partner FTP-fájlban adja be → validálás → foglalás → időzített komissiózás a kért szállítási idő szerint.
 4. **Komissiózás:** kigyűjtés → `PACKING`. A hiányt jelölni kell, csendben részteljesíteni tilos.
 5. **Csomagolás, kiszállítás:** HU létrehozása → tartalom rögzítése → feladás → HU-adatfájl a fuvarozónak SFTP-n.
@@ -45,7 +45,7 @@ Rendelés állapotai: `RECEIVED → ALLOCATED → RELEASED → PICKING → PICKE
 | `admin` | Felhasználók, törzsadatok, interfészek beállítása |
 | `warehouse_manager` | Minden tulajdonos készlete, hullámindítás, áthelyezés indítása, selejtezés, leltárjóváhagyás |
 | `warehouse_worker` | Mobil felület: a raktári feladatok végrehajtása |
-| `trouble_shooter` | Kivételek kezelése: fizikailag nem elvégezhető mozgás igazolása, áthelyezés indítása, új cikk méreteinek felvétele és standard helyének kijelölése, cikk–tárhely összerendelés felbontása |
+| `trouble_shooter` | Kivételek kezelése: „nem fér el” jelzés rendezése, áthelyezés indítása, új cikk méreteinek felvétele és standard helyének kijelölése, cikk–tárhely összerendelés felbontása |
 | `purchaser` | A hozzárendelt tulajdonosok cikkeinek kezelése; egy beszerzőhöz több tulajdonos, egy tulajdonoshoz több beszerző tartozhat |
 | `purchasing_manager` | Minden tulajdonos cikkeinek kezelése |
 | `owner_user` | Csak a hozzárendelt tulajdonos(ok) adatai, olvasás és riport |
@@ -84,7 +84,7 @@ Hívási irány: Controller → Service → Repository → PDO. SQL csak Reposit
 2. **Egy tranzakció:** a készletváltozás, a `stock_movements` sor és a kapcsolódó feladat állapota együtt véglegesül, vagy együtt gördül vissza.
 3. **Zárolás:** `SELECT … FOR UPDATE` előbb az érintett tárhelyekre, majd a készletsorokra, mindkettőnél növekvő `id` sorrendben; az ellenőrzés a zárolás után történik. Deadlock (1213) és lock timeout (1205) esetén teljes `ROLLBACK`, majd legfeljebb 3 próbálkozás.
 4. **Nincs negatív készlet:** ellenőrzés a service-ben, és `CHECK (quantity >= 0)`, `CHECK (reserved_quantity BETWEEN 0 AND quantity)` az adatbázisban.
-5. **Tulajdonosi elkülönítés:** minden tulajdonoshoz kötött táblában `owner_id NOT NULL`, és összetett idegen kulcs, pl. `(owner_id, item_id) → items(owner_id, id)`. Egy HU-ban és egy tárhelyen csak egy tulajdonos készlete lehet, és egy tárhelyen egyszerre csak egy cikkszámé, a `RECEIVING`, `NEW_PART` és `BLOCKED` helyen is; a tárhely aktuális tulajdonosa a `locations.owner_id` (összerendelés és készlet nélküli helynél `NULL`), a készletsor pedig összetett idegen kulccsal kötődik hozzá: `(owner_id, location_id) → locations(owner_id, id)`. A standard tárhelyeket a `location_assignments` tábla rendeli cikkhez, `UNIQUE (owner_id, item_id)` és `UNIQUE (location_id)` kulccsal.
+5. **Tulajdonosi elkülönítés:** minden tulajdonoshoz kötött táblában `owner_id NOT NULL`, és összetett idegen kulcs, pl. `(owner_id, item_id) → items(owner_id, id)`. Egy HU-ban és egy tárhelyen csak egy tulajdonos készlete lehet, és egy tárhelyen egyszerre csak egy cikkszámé, a `NEW_PART` és `BLOCKED` helyen is; a `RECEIVING` zónában készlet nem állhat, bármelyik tulajdonos kollija lerakható oda; a tárhely aktuális tulajdonosa a `locations.owner_id` (összerendelés és készlet nélküli helynél `NULL`), a készletsor pedig összetett idegen kulccsal kötődik hozzá: `(owner_id, location_id) → locations(owner_id, id)`. A standard tárhelyeket a `location_assignments` tábla rendeli cikkhez, `UNIQUE (owner_id, item_id)` és `UNIQUE (location_id)` kulccsal.
 6. **Változtathatatlan napló:** a `stock_movements` és az `audit_log` csak bővíthető; javítás ellentétes mozgással. Az alkalmazás DB-felhasználójának nincs `UPDATE`/`DELETE` joga rajtuk (ezért táblaszintű `GRANT` kell).
 7. **Egyeztethetőség:** a készlet mindig egyenlő a mozgások előjeles összegével. Ezt teszt ellenőrzi.
 8. **Mennyiség:** egész darabszám, soha nem `float`.
@@ -145,7 +145,8 @@ php tests/run.php [szűrő]          # tesztek (külön tesztadatbázison)
 - Eltérő tulajdonosok készlete mindig külön tárhelyen van, azonos cikkszám esetén is.
 - Standard tárhely (`STORAGE`) az, ahová készletre venni és ahonnan komissiózni lehet. Itt a tulajdonos–cikk–tárhely hármas egyedi: egy cikknek egy helye van, egy helyen egy cikk áll. A tulajdonos és a cikk így megadja a szedési helyet; a komissiózás alapja mindig vevői rendelés.
 - Standard tárhely nélküli cikk áruja a `NEW_PART` zónába kerül; a `trouble_shooter` felveszi a méreteit, és szabad helyet rendel hozzá. Az összerendelés nulla készletnél is megmarad, amíg a cikket ki nem vezetik a beszerzési és értékesítési láncból; addig más cikk, vagy más tulajdonos azonos cikke nem kerülhet oda. Felbontani a `trouble_shooter` tudja, az adminisztráció jelzése alapján.
-- **Ha a cikk nem fér el a helyén:** a dolgozó jelzi → a `trouble_shooter` a rendszerben leigazolja a fizikailag lehetetlen betárolást → a teljessé vált készletre áthelyezést indít egy elég nagy szabad helyre → a dolgozó átviszi az árut, és igazolással befejezi az áthelyezést. Második tárhely nem nyitható.
+- **Átvételi zóna (2026-12-27):** a kamionról a kollik a `RECEIVING` zónába kerülnek, beolvasással; alkatrész ott nem könyvelhető. A készlet a kolliból való betároláskor keletkezik, a polcon. A megérkezett, de ki nem pakolt áru nem foglalható, külön kimutatásban látszik.
+- **Ha a cikk nem fér el a helyén:** ami elfér, azt a dolgozó betárolja, a többi a kolliban marad, és jelzi → a `trouble_shooter` nagyobb szabad helyet választ, és elindítja a polcon lévő készlet áthelyezését → a dolgozó átviszi és igazolja → a maradék a kolliból az új helyre kerül. Második tárhely nem nyitható, fizikailag meg nem történt betárolás nem könyvelhető.
 - A cikk életciklusa: `ACTIVE → PHASING_OUT → DISCONTINUED`. Kifutó cikkre új avizó nem fogadható, a maradék eladható.
 - Áthelyezést a `trouble_shooter` és a `warehouse_manager` indíthat. A készlet, a foglalás és az összerendelés az igazoláskor kerül át; addig a forráshelyről nem lehet szedni.
 - Nyitott „nem fér el" jelzés a cikk minden további mozgását blokkolja a lezárásáig (a megkezdett szedés befejezhető).

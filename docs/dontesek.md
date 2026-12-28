@@ -31,7 +31,8 @@ A `CLAUDE.md`, a `spec-01` és a `spec-02` már tartalmazza. A séma és a kód 
 
 ## Raktári képernyők
 
-- **Specifikáció (2026-12-27):** `docs/spec-04-raktari-kepernyok.md`, elfogadva. Az éles indulás előtt ezen túl kell még: képernyő a sérült áru zárolt helyre viteléhez, valamint a tárhelyek és tulajdonosok egyszeri betöltése táblázatból.
+- **Specifikáció (2026-12-27):** `docs/spec-04-raktari-kepernyok.md`, elfogadva. Az éles indulás előtt ezen túl kell még: képernyő a készleten álló áru zárolásához, valamint a tárhelyek és tulajdonosok egyszeri betöltése táblázatból.
+- **Beérkeztetés új folyamata (2026-12-27):** a `CLAUDE.md`, a `spec-01`, a `spec-02` és a `spec-04` már tartalmazza. A séma és a kód is ezeket követi.
 
 
 ## Nyitott kérdések

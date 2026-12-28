@@ -4,22 +4,27 @@ declare(strict_types=1);
 
 namespace App\Domain\Inbound;
 
-use App\Core\Repository;
-use App\Core\UtcTime;
+use App\Core\QueryRepository;
 use App\Domain\Shared\Page;
-use PDO;
 
 /**
  * Listák a felülethez. Minden lekérdezés a látható tulajdonosokra szűr: a NULL mindegyiket, az üres lista egyet sem
  * jelent. A leltárra váró téves mennyiség nem számít átvettnek. Az időpontok ISO UTC alakúak.
  */
-final class InboundQueryRepository extends Repository
+final class InboundQueryRepository extends QueryRepository
 {
     private const string SELECT_SHIPMENT = 'SELECT s.id, s.shipment_number, s.source, s.carrier_name, s.vehicle_plate,
         s.departed_on, s.created_at FROM inbound_shipments s';
     private const string ACTUAL = '(l.received_quantity - l.count_pending_quantity)';
     /** Kész a tétel, ha a várt mennyisége megvan; nem avizáltnál, ha bármennyit átvettek belőle. */
     private const string LINE_DONE = self::ACTUAL . ' >= GREATEST(l.expected_quantity, 1)';
+    /** Kipakolásra váró kolli; a megszüntetett kézi avizóé már nem az. */
+    private const string WAITING = "p.status = 'ARRIVED' AND n.status = 'RECEIVING'";
+    /** Az okmány szerint a kolliban maradt darab, tételenként. */
+    private const string PENDING_LINES = 'FROM inbound_packages p
+             JOIN inbound_notices n ON n.id = p.notice_id
+             JOIN inbound_lines l ON l.package_id = p.id AND ' . self::ACTUAL . ' < l.expected_quantity
+             WHERE ' . self::WAITING;
 
     /**
      * A folyamatban lévő elöl, azon belül a legújabb. Az állapot a szűrésben és a sorrendben is csak a látható avizóké.
@@ -94,20 +99,85 @@ final class InboundQueryRepository extends Repository
         return $this->packages($ownerIds, 'n.shipment_id', $shipmentId);
     }
 
+    /** @param list<int>|null $ownerIds @return list<array<string, mixed>> */
+    public function waitingPackages(?array $ownerIds, ?string $number, Page $page): array
+    {
+        [$where, $parameters] = self::waitingFilter($ownerIds, $number);
+
+        return $this->packageRows("{$where} ORDER BY p.arrived_at, p.id " . self::limit($page), $parameters);
+    }
+
+    /** @param list<int>|null $ownerIds */
+    public function countWaitingPackages(?array $ownerIds, ?string $number): int
+    {
+        [$where, $parameters] = self::waitingFilter($ownerIds, $number);
+
+        return (int) $this->row(
+            "SELECT COUNT(*) AS total FROM inbound_packages p JOIN inbound_notices n ON n.id = p.notice_id WHERE {$where}",
+            $parameters,
+        )['total'];
+    }
+
+    /** @param list<int>|null $ownerIds @return list<array<string, mixed>> tulajdonosonként és cikkenként egy sor */
+    public function pendingItems(?array $ownerIds, Page $page): array
+    {
+        [$filter, $parameters] = self::ownerFilter('p.owner_id', $ownerIds);
+
+        return array_map(
+            // A SUM() eredménye szövegként érkezik.
+            static fn (array $row): array => ['pending_quantity' => (int) $row['pending_quantity']] + $row,
+            $this->all(
+                'SELECT w.id AS owner_id, w.code AS owner_code, w.name AS owner_name, i.id AS item_id, i.item_number,
+                        i.name AS item_name, i.status AS item_status, q.pending_quantity, q.package_count
+                 FROM (
+                     SELECT l.owner_id, l.item_id, SUM(l.expected_quantity - ' . self::ACTUAL . ') AS pending_quantity,
+                            COUNT(DISTINCT p.id) AS package_count ' . self::PENDING_LINES . "{$filter}
+                     GROUP BY l.owner_id, l.item_id
+                 ) q
+                 JOIN owners w ON w.id = q.owner_id
+                 JOIN items i ON i.id = q.item_id
+                 ORDER BY w.name, w.id, i.item_number, i.id " . self::limit($page),
+                $parameters,
+            ),
+        );
+    }
+
+    /** @param list<int>|null $ownerIds */
+    public function countPendingItems(?array $ownerIds): int
+    {
+        [$filter, $parameters] = self::ownerFilter('p.owner_id', $ownerIds);
+
+        return (int) $this->row(
+            'SELECT COUNT(DISTINCT l.item_id) AS total ' . self::PENDING_LINES . $filter,
+            $parameters,
+        )['total'];
+    }
+
     /** A meg nem érkezett kollik. @param list<int>|null $ownerIds @return list<array<string, mixed>> */
     public function missingPackages(?array $ownerIds, int $shipmentId): array
     {
         return $this->packages($ownerIds, 'n.shipment_id', $shipmentId, " AND p.status = 'EXPECTED'");
     }
 
-    /** Átvett kollik, amelyekből semmit nem vettek készletre. @param list<int>|null $ownerIds @return list<array<string, mixed>> */
+    /**
+     * A folyamatban lévő avizók kipakolásra váró kollijai; amíg van ilyen, az átvétel nem fejezhető be.
+     *
+     * @param list<int>|null $ownerIds
+     * @return list<array<string, mixed>>
+     */
+    public function packagesNotDone(?array $ownerIds, int $shipmentId): array
+    {
+        return $this->packages($ownerIds, 'n.shipment_id', $shipmentId, " AND p.status = 'ARRIVED' AND n.status = 'RECEIVING'");
+    }
+
+    /** Kész kollik, amelyekből semmit nem tároltak be. @param list<int>|null $ownerIds @return list<array<string, mixed>> */
     public function packagesWithoutStock(?array $ownerIds, int $shipmentId): array
     {
         return $this->packages(
             $ownerIds,
             'n.shipment_id',
             $shipmentId,
-            " AND p.status = 'ARRIVED' AND " . ReceiptRepository::PACKAGE_WITHOUT_STOCK,
+            " AND p.status = 'DONE' AND " . ReceiptRepository::PACKAGE_WITHOUT_STOCK,
         );
     }
 
@@ -124,7 +194,7 @@ final class InboundQueryRepository extends Repository
     }
 
     /**
-     * A várttól eltérő tételek az átvett kollikban, a könyvelés nélküli nem avizált tétel is; a meg nem érkezett kolli minden tétele hiány, ezért az csak a
+     * A várttól eltérő tételek a megérkezett kollikban, a könyvelés nélküli nem avizált tétel is; a meg nem érkezett kolli minden tétele hiány, ezért az csak a
      * missingPackages() listájában szerepel.
      *
      * @param list<int>|null $ownerIds
@@ -134,7 +204,7 @@ final class InboundQueryRepository extends Repository
     {
         return $this->lineRows(
             $ownerIds,
-            "n.shipment_id = :id AND p.status = 'ARRIVED' AND " . ReceiptRepository::LINE_DIFFERS,
+            "n.shipment_id = :id AND p.status <> 'EXPECTED' AND " . ReceiptRepository::LINE_DIFFERS,
             $shipmentId,
         );
     }
@@ -272,8 +342,10 @@ final class InboundQueryRepository extends Repository
             "SELECT n.id, n.shipment_id, n.shipment_number, n.owner_id, w.code AS owner_code, w.name AS owner_name,
                     n.status, n.original_notice_id, n.created_at, n.closed_at, n.closing_note,
                     (SELECT COUNT(*) FROM inbound_packages p WHERE p.notice_id = n.id) AS package_count,
-                    (SELECT COUNT(*) FROM inbound_packages p WHERE p.notice_id = n.id AND p.status = 'ARRIVED')
-                        AS arrived_count
+                    (SELECT COUNT(*) FROM inbound_packages p WHERE p.notice_id = n.id AND p.status <> 'EXPECTED')
+                        AS arrived_count,
+                    (SELECT COUNT(*) FROM inbound_packages p WHERE p.notice_id = n.id AND p.status = 'DONE')
+                        AS done_count
              FROM inbound_notices n JOIN owners w ON w.id = n.owner_id
              WHERE {$column} IN ({$list}){$filter} ORDER BY n.shipment_id, n.id",
             $idParameters + $parameters,
@@ -285,25 +357,52 @@ final class InboundQueryRepository extends Repository
     {
         [$filter, $parameters] = self::ownerFilter('p.owner_id', $ownerIds);
 
+        return $this->packageRows("{$column} = :id{$condition}{$filter} ORDER BY p.id", ['id' => $id] + $parameters);
+    }
+
+    /** @param array<string, int|string> $parameters @return list<array<string, mixed>> */
+    private function packageRows(string $condition, array $parameters): array
+    {
         $packages = $this->all(
             "SELECT p.id, p.notice_id, n.shipment_id, n.shipment_number, n.status AS notice_status, p.owner_id,
                     w.name AS owner_name, p.package_number, p.package_type, p.sequence_number, v.invoice_number,
-                    p.origin, p.status, p.arrived_at, " . ReceiptRepository::PACKAGE_HAS_STOCK . " AS has_receipts,
+                    p.origin, p.status, z.barcode AS zone, p.arrived_at, p.done_at, d.display_name AS done_by, "
+                    . ReceiptRepository::PACKAGE_HAS_STOCK . " AS has_receipts,
+                    EXISTS (
+                        SELECT 1 FROM no_fit_reports r WHERE r.package_id = p.id AND (r.status = 'OPEN' OR EXISTS (
+                            SELECT 1 FROM transfer_tasks t
+                            WHERE t.no_fit_report_id = r.id AND t.status IN ('PENDING', 'IN_PROGRESS')
+                        ))
+                    ) AS has_open_no_fit,
                     (SELECT COUNT(*) FROM inbound_lines l WHERE l.package_id = p.id) AS line_count,
                     (SELECT COUNT(*) FROM inbound_lines l WHERE l.package_id = p.id AND " . self::LINE_DONE . ")
                         AS received_line_count
              FROM inbound_packages p
              JOIN inbound_notices n ON n.id = p.notice_id
              JOIN owners w ON w.id = p.owner_id
+             LEFT JOIN locations z ON z.id = p.zone_location_id
+             LEFT JOIN users d ON d.id = p.done_by
              LEFT JOIN inbound_invoices v ON v.id = p.invoice_id
-             WHERE {$column} = :id{$condition}{$filter} ORDER BY p.id",
-            ['id' => $id] + $parameters,
+             WHERE {$condition}",
+            $parameters,
         );
 
-        return array_map(
-            static fn (array $package): array => ['has_receipts' => $package['has_receipts'] === 1] + $package,
-            $packages,
-        );
+        return array_map(static fn (array $package): array => [
+            'has_receipts' => $package['has_receipts'] === 1,
+            'has_open_no_fit' => $package['has_open_no_fit'] === 1,
+        ] + $package, $packages);
+    }
+
+    /** @param list<int>|null $ownerIds @return array{string, array<string, int|string>} feltétel a p és az n táblára */
+    private static function waitingFilter(?array $ownerIds, ?string $number): array
+    {
+        [$filter, $parameters] = self::ownerFilter('p.owner_id', $ownerIds);
+        if ($number !== null) {
+            $filter .= ' AND p.package_number = :number';
+            $parameters['number'] = $number;
+        }
+
+        return [self::WAITING . $filter, $parameters];
     }
 
     /**
@@ -358,40 +457,8 @@ final class InboundQueryRepository extends Repository
         ];
     }
 
-    /** @param list<int>|null $ownerIds @return array{string, array<string, int>} „ AND …” feltétel és paraméterei */
-    private static function ownerFilter(string $column, ?array $ownerIds, string $name = 'owner'): array
-    {
-        if ($ownerIds === null) {
-            return ['', []];
-        }
-        [$list, $parameters] = self::inList($name, $ownerIds);
-
-        return [" AND {$column} IN ({$list})", $parameters];
-    }
-
-    /**
-     * @template T of int|string
-     * @param list<T> $values
-     * @return array{string, array<string, T>} az üres lista egyetlen sorra sem illeszkedik
-     */
-    private static function inList(string $name, array $values): array
-    {
-        $parameters = [];
-        foreach ($values as $index => $value) {
-            $parameters["{$name}_{$index}"] = $value;
-        }
-
-        return [$values === [] ? 'NULL' : ':' . implode(', :', array_keys($parameters)), $parameters];
-    }
-
     private static function limit(Page $page): string
     {
         return "LIMIT {$page->size} OFFSET {$page->offset()}";
-    }
-
-    /** @param array<string, int|string> $parameters @return list<array<string, mixed>> */
-    private function all(string $sql, array $parameters): array
-    {
-        return UtcTime::rowsToIso($this->execute($sql, $parameters)->fetchAll(PDO::FETCH_ASSOC));
     }
 }

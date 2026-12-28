@@ -13,10 +13,11 @@ final readonly class Environment
 {
     /** Gyermektáblától a szülő felé; a szerepkörök, jogosultságok és a schema_migrations megmaradnak. */
     public const array DATA_TABLES = [
-        'audit_log', 'outbox_messages', 'count_requests', 'inbound_unknown_goods', 'inbound_receipt_lines',
+        'audit_log', 'outbox_messages', 'count_requests', 'transfer_tasks', 'no_fit_reports',
+        'inbound_unknown_goods', 'inbound_receipt_lines',
         'inbound_receipts', 'inbound_lines', 'inbound_packages', 'inbound_invoices', 'inbound_notices',
         'inbound_shipments', 'inbound_file_errors', 'inbound_files', 'interface_remote_files',
-        'interface_channel_owners', 'interface_channels', 'transfer_tasks', 'no_fit_reports',
+        'interface_channel_owners', 'interface_channels',
         'stock_movements', 'stock_operations', 'processed_requests', 'stock', 'location_assignments', 'locations', 'items', 'user_owners', 'user_roles',
         'users', 'owners', 'login_attempts',
     ];

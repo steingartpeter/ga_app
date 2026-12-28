@@ -81,6 +81,8 @@ main {
 .entries .entry-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .entry-row button { flex: none; }
 .segments { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.segments:has(> button:not([hidden])) { grid-template-columns: repeat(3, 1fr); gap: var(--space-2); }
+.segments > button { padding: 0 var(--space-1); }
 .segments .choice {
     justify-content: center;
     min-height: var(--control-height);
@@ -98,3 +100,26 @@ details[open] > summary::before { content: "▾"; }
 html { scroll-padding-bottom: 7rem; }
 .action-bar { position: sticky; bottom: 0; padding: var(--space-3) 0; background: var(--color-page); }
 #page-message .message { font-size: 1.25rem; }
+
+/* Betárolás, áthelyezés: a teendő távolról is olvasható. */
+.goal { padding: var(--space-2) var(--space-3); border: 2px solid var(--color-primary); border-radius: var(--radius); background: var(--color-surface); }
+.goal p { margin: 0; }
+/* Beolvasott mező, amelynek a kézi beírás mellett van még egy gombja. */
+.scan-field:has(> .button-secondary + .button-secondary) { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); }
+.scan-field:has(> .button-secondary + .button-secondary) > * { grid-column: 1 / -1; margin: 0; }
+.scan-field:has(> .button-secondary + .button-secondary) > button:not(.button-main) { grid-column: auto; }
+.scan-field:has(> .button-secondary + .button-secondary) > :is(p, div):empty { display: none; }
+.goal strong { display: block; font-size: 1.5rem; line-height: 1.2; }
+.chosen .chosen-actions { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: var(--space-2); }
+.chosen .chosen-actions button { grid-column: auto; grid-row: auto; }
+.chosen-item button { grid-row: auto; }
+.chosen .line { display: block; }
+.chosen .wide { grid-column: 1 / -1; }
+.free-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: var(--space-2); margin: var(--space-3) 0 0; padding: 0; list-style: none; }
+.free-list button { width: 100%; }
+.free-list span { display: block; padding: var(--space-3); border: 1px solid var(--color-line); font-weight: 600; }
+.field-pairs { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.confirm-check { min-height: var(--control-height); padding: var(--space-2) var(--space-3); border: 2px solid var(--color-control); border-radius: var(--radius); font-weight: 600; }
+.confirm-check:has(:checked) { border-color: var(--color-ok); background: var(--color-ok-surface); }
+.confirm-check:has(:focus-visible) { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+.entries .difference { color: var(--color-warning); font-weight: 600; }

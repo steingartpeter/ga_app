@@ -15,7 +15,7 @@ final class ReceiptRepository extends Repository
     /** Az egyezéstől eltérő tétel (l) és kolli (p); a lezárás és az eltérések listája ugyanezt a feltételt használja. */
     public const string LINE_DIFFERS = "(l.origin = 'UNADVISED' OR l.received_quantity <> l.expected_quantity
         OR l.damaged_quantity > 0 OR l.on_hold_quantity > 0 OR l.count_pending_quantity > 0)";
-    /** Készletre vett, vissza nem könyvelt darab a kolliban (p); ilyenkor az átvétele nem vonható vissza. */
+    /** A kolliból (p) betárolt, vissza nem könyvelt darab; ilyenkor az átvétele nem vonható vissza. */
     public const string PACKAGE_HAS_STOCK = 'EXISTS (
         SELECT 1 FROM inbound_lines b WHERE b.package_id = p.id AND b.received_quantity > 0
     )';
@@ -179,16 +179,16 @@ final class ReceiptRepository extends Repository
     }
 
     /**
-     * Egyezés (spec-02, 3.5): minden tétel avizált, hiánytalanul, éppen és többlet nélkül érkezett, egyetlen javítás
-     * sem vár leltárra, és minden kolliból vettek készletre árut. Könyvelés nélkül maradt, illetve nullára javított
-     * nem avizált tételnél és üres kollinál az áru sorsa tisztázatlan, ezért ezekről a jogosult dönt.
+     * Egyezés (spec-02, 3.5): minden kolli kész, minden tétel avizált, hiánytalanul, éppen és többlet nélkül érkezett, és
+     * egyetlen javítás sem vár leltárra. Könyvelés nélkül maradt, illetve nullára javított nem avizált tételnél és üres
+     * kollinál az áru sorsa tisztázatlan, ezért ezekről a jogosult dönt.
      */
     public function noticeMatches(int $noticeId): bool
     {
         return $this->row(
             'SELECT p.id FROM inbound_packages p
              WHERE p.notice_id = :notice_id
-               AND (' . self::PACKAGE_WITHOUT_STOCK . '
+               AND (p.status <> \'DONE\' OR ' . self::PACKAGE_WITHOUT_STOCK . '
                     OR EXISTS (SELECT 1 FROM inbound_lines l WHERE l.package_id = p.id AND ' . self::LINE_DIFFERS . '))
              LIMIT 1',
             ['notice_id' => $noticeId],

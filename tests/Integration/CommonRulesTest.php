@@ -6,6 +6,7 @@ use App\Domain\Shared\DomainException;
 use App\Domain\Shared\ErrorCode;
 use App\Domain\Shared\ForbiddenException;
 use App\Domain\Shared\NotFoundException;
+use App\Domain\Stock\StockStatus;
 use Tests\Support\Assert;
 use Tests\Support\Call;
 use Tests\Support\InjectedFault;
@@ -68,7 +69,12 @@ return static function (Suite $suite): void {
                 Assert::notContains('T1', $e->getMessage());
 
                 // Ellenpróba: ugyanezekkel a jogokkal, de a saját tulajdonosára a művelet sikerül.
-                $w->run($call->by($w->actorLimitedTo($ownerId)));
+                $insider = $w->actorLimitedTo($ownerId);
+                if ($method === 'confirmTransfer') {
+                    // Igazolni csak a feladat végrehajtója tud, ezért előbb átveszi.
+                    $w->run($w->call('warehouse_worker', 'pickUpTransfer', $call->arguments[0], 'A', true)->by($insider));
+                }
+                $w->run($call->by($insider));
             });
         }
 
@@ -127,32 +133,36 @@ return static function (Suite $suite): void {
         }
     });
 
-    $putAway = static function (World $w): Call {
+    $unpack = static function (World $w): Call {
         $w->example();
 
-        return $w->call('warehouse_worker', 'putAway', 'R', 'P-1', 10, 'A');
+        return $w->unpackCall(10);
     };
 
-    $suite->integration('AC-09 Azonos kérésazonosító eltérő tartalommal elutasítva', static function (World $w) use ($putAway): void {
-        $call = $putAway($w);
+    $suite->integration('AC-09 Azonos kérésazonosító eltérő tartalommal elutasítva', static function (World $w) use ($unpack): void {
+        $call = $unpack($w);
         $w->run($call);
-        $w->refused(ErrorCode::RequestIdReused, new Call($call->actor, 'putAway', ['R', 'P-1', 11, 'A'], $call->requestId));
+        $w->refused(ErrorCode::RequestIdReused, new Call(
+            $call->actor, 'receive', [$w->openPackage, 'P-1', 'A', 11, StockStatus::Available], $call->requestId,
+        ));
     });
 
-    $suite->integration('AC-09 Azonos kérésazonosító eltérő művelettel elutasítva', static function (World $w) use ($putAway): void {
-        $call = $putAway($w);
+    $suite->integration('AC-09 Azonos kérésazonosító eltérő művelettel elutasítva', static function (World $w) use ($unpack): void {
+        $call = $unpack($w);
         $w->run($call);
-        $w->refused(ErrorCode::RequestIdReused, new Call($call->actor, 'reportNoFit', ['R', 'P-1', 10], $call->requestId));
+        $w->refused(ErrorCode::RequestIdReused, new Call(
+            $call->actor, 'reportNoFit', [$w->openPackage, 'P-1', 10], $call->requestId,
+        ));
     });
 
-    $suite->integration('AC-09 Azonos kérésazonosító eltérő felhasználóval elutasítva', static function (World $w) use ($putAway): void {
-        $call = $putAway($w);
+    $suite->integration('AC-09 Azonos kérésazonosító eltérő felhasználóval elutasítva', static function (World $w) use ($unpack): void {
+        $call = $unpack($w);
         $w->run($call);
         $w->refused(ErrorCode::RequestIdReused, $call->by($w->actorLimitedTo($w->ownerOf('A'))));
     });
 
-    $suite->integration('AC-09 A kérésazonosító kis- és nagybetűs alakja ugyanaz a kérés', static function (World $w) use ($putAway): void {
-        $call = $putAway($w);
+    $suite->integration('AC-09 A kérésazonosító kis- és nagybetűs alakja ugyanaz a kérés', static function (World $w) use ($unpack): void {
+        $call = $unpack($w);
         $w->run($call);
         $before = $w->snapshot();
         $upper = new \App\Domain\Shared\RequestId(strtoupper($call->requestId->value));
@@ -160,8 +170,8 @@ return static function (Suite $suite): void {
         $w->assertUnchanged($before, 'Az ismétlés könyvelt');
     });
 
-    $suite->integration('Hibával végződött kérés ugyanazzal az azonosítóval megismételhető', static function (World $w) use ($putAway): void {
-        $call = $putAway($w);
+    $suite->integration('Hibával végződött kérés ugyanazzal az azonosítóval megismételhető', static function (World $w) use ($unpack): void {
+        $call = $unpack($w);
         $w->setLocationStatus('A', 'LOCKED');
         $w->refused(ErrorCode::LocationStatusNotAllowed, $call);
         $w->setLocationStatus('A', 'ACTIVE');
@@ -172,15 +182,17 @@ return static function (Suite $suite): void {
         [$owner, $item] = $w->example();
         $task = $w->do('warehouse_manager', 'startTransfer', $item, 'B')->taskId;
         $foreign = $w->stocked($w->owner('T3'), 'P-9', 'D', 5);
-        $w->location('R3', 'RECEIVING');
-        $w->receive($w->ownerOf('D'), $foreign, 'R3', 5);
-        $report = $w->do('warehouse_worker', 'reportNoFit', 'R3', 'P-9', 5)->reportId;
+        $package = $w->package($w->ownerOf('D'), [[$foreign, 5]]);
+        $report = $w->do('warehouse_worker', 'reportNoFit', $package, 'P-9', 5)->reportId;
         $stranger = $w->actorLimitedTo($w->owner('T2'));
         $pairs = [
             [['startTransfer', $item, 'C'], ['startTransfer', 999_999_999, 'C']],
             [['pickUpTransfer', $task, 'A'], ['pickUpTransfer', 999_999_999, 'A']],
             [['cancelNoFitReport', $report], ['cancelNoFitReport', 999_999_999]],
-            [['reportNoFit', 'R', 'P-1', 1], ['reportNoFit', 'NINCS', 'P-1', 1]],
+            [['reportNoFit', $package, 'P-9', 1], ['reportNoFit', 999_999_999, 'P-9', 1]],
+            [['finishPackage', $package], ['finishPackage', 999_999_999]],
+            [['reopenPackage', $package], ['reopenPackage', 999_999_999]],
+            [['receive', $package, 'P-9', 'D', 1], ['receive', 999_999_999, 'P-9', 'D', 1]],
         ];
         foreach ($pairs as $pair) {
             $answers = [];
@@ -196,9 +208,9 @@ return static function (Suite $suite): void {
     $suite->integration('AC-03 Saját tulajdonossal megadott idegen cikk nem található', static function (World $w): void {
         [, $item] = $w->example();
         $t2 = $w->owner('T2');
-        $w->location('R2', 'RECEIVING');
+        $w->location('N', 'NEW_PART');
         $own = $w->package($t2, [[$w->item($t2, 'P-2'), 1]]);
-        $w->refused(ErrorCode::ItemNotOnNotice, $w->call('warehouse_worker', 'receive', $own, 'P-1', 'R2', 1));
+        $w->refused(ErrorCode::ItemNotOnNotice, $w->call('warehouse_worker', 'receive', $own, 'P-1', 'N', 1));
         $w->refused(ErrorCode::ItemNotFound, $w->reserveCall($t2, $item, 1));
     });
 

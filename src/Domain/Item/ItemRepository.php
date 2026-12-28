@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Item;
 
 use App\Core\Repository;
+use PDO;
 
 final class ItemRepository extends Repository
 {
@@ -17,6 +18,18 @@ final class ItemRepository extends Repository
         $row = $this->row(self::SELECT . ' WHERE id = :id', ['id' => $id]);
 
         return $row === null ? null : Item::fromRow($row);
+    }
+
+    /** Zárolás nélkül, csak megjelenítéshez. @param list<int> $ids @return array<int, Item> azonosító szerint */
+    public function findAll(array $ids): array
+    {
+        [$list, $parameters] = self::inList('id', $ids);
+        $items = [];
+        foreach ($this->execute(self::SELECT . " WHERE id IN ({$list})", $parameters)->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $items[(int) $row['id']] = Item::fromRow($row);
+        }
+
+        return $items;
     }
 
     public function lock(int $id): ?Item

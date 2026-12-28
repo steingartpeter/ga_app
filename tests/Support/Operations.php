@@ -67,15 +67,15 @@ final class Operations
         /** Átvett kolli: P-1 6 darab, P-2 4 darab várt; az avizó RECEIVING. */
         $arrived = static function (World $w): int {
             $ownerId = $w->owner('T1');
-            $w->location('R', 'RECEIVING');
+            $w->location('N', 'NEW_PART');
 
             return $w->package($ownerId, [[$w->item($ownerId, 'P-1'), 6], [$w->item($ownerId, 'P-2'), 4]]);
         };
         /** A fenti kolli hiányos átvétellel befejezve. */
         $discrepancy = static function (World $w) use ($arrived): int {
             $packageId = $arrived($w);
-            $w->do(self::WORKER, 'receive', $packageId, 'P-1', 'R', 6);
-            $w->do(self::WORKER, 'finishReceiving', $w->shipmentOf($packageId));
+            $w->do(self::WORKER, 'receive', $packageId, 'P-1', 'N', 6);
+            $w->finishShipment($w->shipmentOf($packageId));
 
             return $w->noticeOf($packageId);
         };
@@ -127,13 +127,24 @@ final class Operations
             'kolli átvétele' => self::entry('arrivePackage', self::DOCK_ROLES, static function (World $w) use ($announced): Call {
                 $packageId = $announced($w);
 
-                return $w->call(self::WORKER, 'arrivePackage', $w->shipmentOf($packageId), 'K-1');
+                return $w->arriveCall($w->shipmentOf($packageId), 'K-1');
             }),
             'kolli átvételének visszavonása' => self::entry(
                 'undoArrival',
                 self::DOCK_ROLES,
                 static fn (World $w): Call => $w->call(self::WORKER, 'undoArrival', $arrived($w)),
             ),
+            'kolli kész' => self::entry(
+                'finishPackage',
+                self::DOCK_ROLES,
+                static fn (World $w): Call => $w->call(self::WORKER, 'finishPackage', $arrived($w)),
+            ),
+            'kész kolli újranyitása' => self::entry('reopenPackage', self::DOCK_ROLES, static function (World $w) use ($arrived): Call {
+                $packageId = $arrived($w);
+                $w->do(self::WORKER, 'finishPackage', $packageId);
+
+                return $w->call(self::WORKER, 'reopenPackage', $packageId);
+            }),
             'ismeretlen áru jelzése' => self::entry(
                 'reportUnknownGoods',
                 self::DOCK_ROLES,
@@ -147,9 +158,10 @@ final class Operations
             ),
             'átvétel befejezése' => self::entry('finishReceiving', self::DOCK_ROLES, static function (World $w) use ($arrived): Call {
                 $packageId = $arrived($w);
-                $w->do(self::WORKER, 'receive', $packageId, 'P-1', 'R', 6);
-                $w->location('R2', 'RECEIVING');
-                $w->do(self::WORKER, 'receive', $packageId, 'P-2', 'R2', 4);
+                $w->do(self::WORKER, 'receive', $packageId, 'P-1', 'N', 6);
+                $w->location('N2', 'NEW_PART');
+                $w->do(self::WORKER, 'receive', $packageId, 'P-2', 'N2', 4);
+                $w->do(self::WORKER, 'finishPackage', $packageId);
 
                 return $w->call(self::WORKER, 'finishReceiving', $w->shipmentOf($packageId));
             }),
@@ -208,7 +220,7 @@ final class Operations
                 static function (World $w) use ($manual): Call {
                     $shipmentId = $manual($w);
                     $noticeId = array_key_first(
-                        $w->do(self::WORKER, 'arrivePackage', $shipmentId, 'K-1')->notices,
+                        $w->arrive($shipmentId, 'K-1')->notices,
                     );
 
                     return $w->call(self::MANAGER, 'cancelManualNotice', $noticeId, 'Téves felvétel');
@@ -232,7 +244,7 @@ final class Operations
                 'correctReceipt',
                 [self::SHOOTER, self::MANAGER],
                 static function (World $w) use ($arrived): Call {
-                    $receiptId = $w->do(self::WORKER, 'receive', $arrived($w), 'P-1', 'R', 6)->receiptId;
+                    $receiptId = $w->do(self::WORKER, 'receive', $arrived($w), 'P-1', 'N', 6)->receiptId;
 
                     return $w->call(self::SHOOTER, 'correctReceipt', $receiptId, 5, 'Elszámolás');
                 },
@@ -241,30 +253,34 @@ final class Operations
                 'correctReceipt',
                 [self::SHOOTER, self::MANAGER],
                 static function (World $w) use ($arrived): Call {
-                    $receiptId = $w->do(self::WORKER, 'receive', $arrived($w), 'P-1', 'R', 6)->receiptId;
-                    $w->location('N', 'NEW_PART');
-                    $w->do(self::WORKER, 'putAway', 'R', 'P-1', 6, 'N');
+                    $receiptId = $w->do(self::WORKER, 'receive', $arrived($w), 'P-1', 'N', 6)->receiptId;
+                    $w->location('A');
+                    $w->run($w->assignCall('N', 'P-1', 'A'));
 
-                    return $w->call(self::SHOOTER, 'correctReceipt', $receiptId, 5, 'Elszámolás', 'N');
+                    return $w->call(self::SHOOTER, 'correctReceipt', $receiptId, 5, 'Elszámolás', 'A');
                 },
             ),
-            'átvétel' => self::entry('receive', self::DOCK_ROLES, static function (World $w): Call {
-                [$ownerId, $itemId] = $w->example();
-
-                return $w->receiveCall($ownerId, $itemId, 'R', 7);
-            }),
-            'első betárolás' => self::entry('putAway', self::DOCK_ROLES, static function (World $w): Call {
-                $ownerId = $w->owner('T1');
-                $w->location('R', 'RECEIVING');
-                $w->location('N', 'NEW_PART');
-                $w->receive($ownerId, $w->item($ownerId, 'P-1'), 'R', 10);
-
-                return $w->call(self::WORKER, 'putAway', 'R', 'P-1', 10, 'N');
-            }),
-            'betárolás a standard helyre' => self::entry('putAway', self::DOCK_ROLES, static function (World $w): Call {
+            'betárolás a kolliból' => self::entry('receive', self::DOCK_ROLES, static function (World $w): Call {
                 $w->example();
 
-                return $w->call(self::WORKER, 'putAway', 'R', 'P-1', 10, 'A');
+                return $w->call(self::WORKER, 'receive', $w->openPackage, 'P-1', 'A', 7, StockStatus::Available);
+            }),
+            'betárolás a kolliból új cikk helyére' => self::entry(
+                'receive',
+                self::DOCK_ROLES,
+                static fn (World $w): Call => $w->call(
+                    self::WORKER, 'receive', $arrived($w), 'P-1', 'N', 6, StockStatus::Available,
+                ),
+            ),
+            'új cikk maradékának betárolása' => self::entry('putAway', self::DOCK_ROLES, static function (World $w): Call {
+                $ownerId = $w->owner('T1');
+                $w->location('A');
+                $itemId = $w->item($ownerId, 'P-1');
+                $w->atNewPart($ownerId, $itemId, 'N', 10);
+                $w->atNewPart($ownerId, $itemId, 'N2', 5);
+                $w->run($w->assignCall('N', 'P-1', 'A'));
+
+                return $w->call(self::WORKER, 'putAway', 'N2', 'P-1', 5, 'A');
             }),
             'standard hely kijelölése' => self::entry(
                 'assignStandardLocation',
@@ -280,7 +296,7 @@ final class Operations
             '„nem fér el” jelzés' => self::entry('reportNoFit', self::DOCK_ROLES, static function (World $w): Call {
                 $w->example();
 
-                return $w->call(self::WORKER, 'reportNoFit', 'R', 'P-1', 60);
+                return $w->call(self::WORKER, 'reportNoFit', $w->openPackage, 'P-1', 60);
             }),
             'jelzés visszavonása' => self::entry(
                 'cancelNoFitReport',
@@ -291,7 +307,7 @@ final class Operations
                     return $w->call(self::WORKER, 'cancelNoFitReport', $w->reportNoFit());
                 },
             ),
-            'lehetetlen betárolás igazolása' => self::entry('resolveNoFit', [self::SHOOTER], static function (World $w): Call {
+            '„nem fér el” rendezése' => self::entry('resolveNoFit', [self::SHOOTER], static function (World $w): Call {
                 $w->example();
 
                 return $w->call(self::SHOOTER, 'resolveNoFit', $w->reportNoFit(), 'B');
@@ -315,7 +331,7 @@ final class Operations
                     );
                     $w->run($other);
 
-                    return $w->call(self::WORKER, 'pickUpTransfer', $taskId, 'A');
+                    return $w->call(self::WORKER, 'pickUpTransfer', $taskId, 'A', true);
                 },
             ),
             'célhely módosítása' => self::entry(
@@ -340,7 +356,7 @@ final class Operations
                     self::WORKER, 'confirmTransfer', $transfer($w, true), 'A', 'P-1', 'B', true, 39,
                 ),
             ),
-            'kivételes áthelyezés lemondása' => self::entry(
+            'jelzésből indult áthelyezés lemondása' => self::entry(
                 'cancelTransfer',
                 [self::SHOOTER, self::MANAGER],
                 static function (World $w): Call {
@@ -416,7 +432,7 @@ final class Operations
                 [self::SHOOTER],
                 static fn (World $w): Call => $w->call(
                     self::SHOOTER, 'recordDimensions', $w->item($w->owner('T1'), 'P-1', measured: false),
-                    new ItemDimensions(400, 300, 200, 2500),
+                    new ItemDimensions(400, 300, 200, 2500), null,
                 ),
             ),
         ];
@@ -427,7 +443,8 @@ final class Operations
     {
         return match ($method) {
             'create', 'createManualShipment' => ErrorCode::OwnerNotFound,
-            'receive', 'undoArrival', 'addLine' => ErrorCode::PackageNotFound,
+            'receive', 'undoArrival', 'finishPackage', 'reopenPackage', 'addLine', 'reportNoFit'
+                => ErrorCode::PackageNotFound,
             'arrivePackage', 'finishReceiving', 'closeNotArrived', 'cancelShipment' => ErrorCode::ShipmentNotFound,
             'reportUnknownGoods', 'addPackage', 'closeDiscrepancy', 'reopen', 'cancelManualNotice'
                 => ErrorCode::NoticeNotFound,
@@ -437,7 +454,7 @@ final class Operations
             'recordDimensions'
                 => ErrorCode::ItemNotFound,
             'cancelNoFitReport', 'resolveNoFit' => ErrorCode::ReportNotFound,
-            'putAway', 'assignStandardLocation', 'reportNoFit', 'startBlock', 'startUnblock', 'scrap' => ErrorCode::LocationNotFound,
+            'putAway', 'assignStandardLocation', 'startBlock', 'startUnblock', 'scrap' => ErrorCode::LocationNotFound,
             default => ErrorCode::TaskNotFound,
         };
     }

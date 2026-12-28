@@ -54,6 +54,7 @@ final readonly class ShipmentController
             $context->request->requestId(),
             $context->parameters['id'],
             $context->request->string('package_number'),
+            $context->request->string('zone'),
         )->toArray());
     }
 

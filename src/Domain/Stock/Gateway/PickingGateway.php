@@ -7,7 +7,10 @@ namespace App\Domain\Stock\Gateway;
 /** A komissiózási modul valósítja meg. Minden hívás a készletművelet nyitott tranzakciójában fut. */
 interface PickingGateway
 {
-    /** Van-e megkezdett, be nem fejezett szedés a cikkre ezen a helyen. */
+    /**
+     * Van-e megkezdett, be nem fejezett szedés a cikkre ezen a helyen. Az akadályokat megjelenítő lekérdezés is hívja,
+     * tranzakció nélkül, ezért nem írhat és nem zárolhat; könyveléskor a cikk zárja teszi véglegessé.
+     */
     public function hasStartedPick(int $ownerId, int $itemId, int $locationId): bool;
 
     /** Van-e bármilyen le nem zárt szedési feladat a cikkre. */

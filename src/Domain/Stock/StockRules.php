@@ -6,20 +6,25 @@ namespace App\Domain\Stock;
 
 use App\Domain\Item\Item;
 use App\Domain\Item\ItemRepository;
+use App\Domain\Item\ItemStatus;
 use App\Domain\Location\Location;
-use App\Domain\Location\LocationAssignmentRepository;
+use App\Domain\Location\LocationRepository;
 use App\Domain\Location\LocationStatus;
 use App\Domain\Location\LocationType;
 use App\Domain\Shared\ConflictException;
 use App\Domain\Shared\ErrorCode;
+use App\Domain\Stock\Gateway\PickingGateway;
 
-/** A mozgások közös feltételei. Minden ellenőrzés már zárolt tárhelyet és cikket kap. */
+/**
+ * A mozgások közös feltételei. Könyveléskor minden ellenőrzés már zárolt tárhelyet és cikket kap, és zárolva olvas
+ * (StockLocks); a lekérdezések ugyanezeket a szabályokat zárolás nélkül futtatják (StockReads), ezért nem térhetnek el.
+ */
 final readonly class StockRules
 {
     public function __construct(
-        private StockLocks $locks,
+        private StockState $state,
         private StockRepository $stock,
-        private LocationAssignmentRepository $assignments,
+        private LocationRepository $locations,
         private ItemRepository $items,
     ) {
     }
@@ -70,16 +75,25 @@ final readonly class StockRules
         }
     }
 
+    /** Átvételi zóna: bármennyi kolli állhat benne, bármelyik tulajdonosé. */
+    public static function assertZone(Location $location): void
+    {
+        self::assertType($location, LocationType::Receiving);
+        if ($location->status !== LocationStatus::Active) {
+            throw self::statusNotAllowed($location);
+        }
+    }
+
     /**
-     * Összerendelés nélküli hely (RECEIVING, NEW_PART, BLOCKED): egyszerre egyetlen cikk állhat rajta, bármelyik, a
-     * típusnál engedett állapotban (spec-01, 4.1). A rendszerben üres helyet is foglalja a más cikkhez tartozó nyitott
-     * feladat: az áru oda tart, onnan indul, vagy kivételes betárolás után fizikailag még ott áll. Emiatt az elindított
-     * feladat igazolása és lemondása sem akadhat el azon, hogy közben más cikk került a helyre.
+     * Összerendelés nélküli hely (NEW_PART, BLOCKED): egyszerre egyetlen cikk állhat rajta, bármelyik, a típusnál
+     * engedett állapotban (spec-01, 4.1). A rendszerben üres helyet is foglalja a más cikkhez tartozó nyitott feladat,
+     * mert az áru oda tart vagy onnan indul. Emiatt az elindított feladat igazolása sem akadhat el azon, hogy közben más
+     * cikk került a helyre.
      */
     public function assertUnassignedTarget(Location $location, LocationType $type, Item $item): void
     {
         $this->assertTarget($location, $type, $item->ownerId);
-        $tasks = $this->locks->openTasksAt($location->id);
+        $tasks = $this->state->openTasksAt($location->id);
         // Az összes feladat tulajdonosa előbb: más tulajdonos áruja nem nevezhető meg.
         if (!array_all($tasks, static fn (TransferTask $task): bool => $task->ownerId === $item->ownerId)) {
             throw self::notUsable($location);
@@ -106,19 +120,141 @@ final readonly class StockRules
         $this->assertTarget($location, LocationType::Storage, $ownerId);
 
         $held = array_any(
-            $this->locks->openTasksAt($location->id),
+            $this->state->openTasksAt($location->id),
             static fn (TransferTask $task): bool => $task->id !== $ownTaskId,
         );
         if ($held
             || $location->ownerId !== null
-            || $this->assignments->lockExistsForLocation($location->id)
-            || $this->stock->lockExistsAtLocation($location->id)
+            || $this->state->isAssigned($location->id)
+            || $this->state->hasStockAt($location->id)
         ) {
             throw new ConflictException(
                 ErrorCode::LocationNotFree,
                 "A(z) {$location->barcode} tárhely időközben foglalt lett, vagy nem szabad. Válasszon másikat.",
                 ['location' => $location->barcode],
             );
+        }
+    }
+
+    /**
+     * Kifutó cikk nem avizált tételként, valamint kivezetett cikk áruja visszatartandó (spec-01, 3.6): a kolliból csak
+     * zárolt helyre kerülhet.
+     */
+    public static function isOnHold(Item $item, bool $advised): bool
+    {
+        return $item->status === ItemStatus::Discontinued || ($item->status === ItemStatus::PhasingOut && !$advised);
+    }
+
+    /** A kolliból készletre vett áru végleges helye az állapota és az összerendelés szerint (spec-01, 3.2). */
+    public function assertReceiptTarget(ItemContext $context, Location $target, StockStatus $status): void
+    {
+        if ($status !== StockStatus::Available) {
+            // A cikk nyitott jelzése és áthelyezése ezt nem akadályozza: a standard helyet nem érinti.
+            $this->assertUnassignedTarget($target, LocationType::Blocked, $context->item);
+
+            return;
+        }
+        $this->assertMovable($context);
+        $this->assertPutawayTarget($context, $target);
+    }
+
+    /** Betárolás kiinduló oldala: mozgatható cikk használható NEW_PART helyen, kijelölt standard hellyel. */
+    public function assertPutawaySource(ItemContext $context, Location $source): void
+    {
+        $this->assertMovable($context);
+        $this->assertSource($source);
+        if ($context->item->status === ItemStatus::Discontinued) {
+            throw self::itemStatusNotAllowed($context, 'nem tárolható be');
+        }
+        if ($context->assignment === null) {
+            throw new ConflictException(
+                ErrorCode::ItemHasNoLocation,
+                'A cikknek még nincs standard tárhelye, előbb a trouble shooternek kell kijelölnie.',
+            );
+        }
+    }
+
+    /** A cikk csak a saját standard helyére kerülhet; ha még nincs ilyen, NEW_PART helyre. */
+    public function assertPutawayTarget(ItemContext $context, Location $target): void
+    {
+        $ownerId = $context->item->ownerId;
+        $standardId = $context->assignment?->locationId;
+        if ($standardId === null) {
+            $this->assertUnassignedTarget($target, LocationType::NewPart, $context->item);
+
+            return;
+        }
+        if ($standardId !== $target->id) {
+            $barcode = $this->locations->find($standardId)?->barcode;
+            throw new ConflictException(
+                ErrorCode::WrongLocation,
+                "A cikk helye: {$barcode}.",
+                ['expected_location' => $barcode],
+            );
+        }
+        $this->assertTarget($target, LocationType::Storage, $ownerId);
+    }
+
+    /** A beolvasott cikk áll az új cikk helyen. */
+    public function assertStockedItem(?StockRow $row, Location $source): StockRow
+    {
+        return $row ?? throw new ConflictException(
+            ErrorCode::WrongItem,
+            "Nem ez a cikk áll a(z) {$source->barcode} helyen.",
+            ['location' => $source->barcode],
+        );
+    }
+
+    /** Standard hely kijelölésének kiinduló oldala; a méreteket és a már meglévő helyet a hívó vizsgálja. */
+    public function assertAssignmentSource(ItemContext $context, Location $source): void
+    {
+        $this->assertMovable($context);
+        $this->assertSource($source);
+        if ($context->item->status === ItemStatus::Discontinued) {
+            throw self::itemStatusNotAllowed($context, 'standard tárhely nem jelölhető ki');
+        }
+    }
+
+    /** A kijelölés a teljes mennyiséget viszi, ezért a helyén nyitott feladat nem foglalhat belőle. */
+    public function assertUnreservedStock(ItemContext $context, StockRow $row, Location $source): StockRow
+    {
+        $row = $this->assertFreeQuantity($row, 1, $source);
+        if ($row->reservedQuantity > 0) {
+            throw self::openTaskOnLocation($source, array_keys(array_filter(
+                $context->openTasks,
+                static fn (TransferTask $task): bool => $task->sourceLocationId === $source->id,
+            )));
+        }
+
+        return $row;
+    }
+
+    /** „Nem fér el” jelzés; a standard hely meglétét a hívó vizsgálja, az állapota nem számít. */
+    public function assertReportable(ItemContext $context, bool $advised): void
+    {
+        $this->assertMovable($context);
+        if (self::isOnHold($context->item, $advised)) {
+            throw self::itemStatusNotAllowed($context, 'az áru visszatartott, zárolt helyre kell vinni');
+        }
+    }
+
+    /**
+     * A cikk teljes készletének elvitele a standard helyéről, vagy üres helynél az összerendelés áthelyezése. A lezárt
+     * hely kiüríthető.
+     */
+    public function assertTransferCanStart(ItemContext $context, Location $source, PickingGateway $picking): void
+    {
+        $this->assertSource($source, lockedAllowed: true);
+        if ($picking->hasStartedPick($context->item->ownerId, $context->item->id, $source->id)) {
+            throw new ConflictException(
+                ErrorCode::PickInProgress,
+                "A(z) {$source->barcode} helyen megkezdett szedés van, előbb azt kell befejezni.",
+                ['location' => $source->barcode],
+            );
+        }
+        $taskIds = array_keys($this->state->openTasksAt($source->id));
+        if ($taskIds !== []) {
+            throw self::openTaskOnLocation($source, $taskIds);
         }
     }
 
@@ -171,6 +307,26 @@ final readonly class StockRules
                 ['location' => $location->barcode],
             );
         }
+    }
+
+    public static function itemStatusNotAllowed(ItemContext $context, string $consequence): ConflictException
+    {
+        return new ConflictException(
+            ErrorCode::ItemStatusNotAllowed,
+            "A cikk állapota {$context->item->status->label()}: {$consequence}.",
+            ['status' => $context->item->status->value],
+        );
+    }
+
+    /** @param list<int> $taskIds */
+    private static function openTaskOnLocation(Location $location, array $taskIds): ConflictException
+    {
+        return new ConflictException(
+            ErrorCode::OpenTaskOnLocation,
+            "A(z) {$location->barcode} helyet nyitott zárolás, feloldás vagy áthelyezés érinti. "
+            . 'Előbb azt kell befejezni vagy lemondani.',
+            ['location' => $location->barcode, 'task_ids' => $taskIds],
+        );
     }
 
     private static function statusNotAllowed(Location $location): ConflictException

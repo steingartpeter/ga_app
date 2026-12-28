@@ -15,8 +15,13 @@ use App\Domain\Shared\RequestRepository;
 use App\Domain\Stock\Gateway\InboundGateway;
 use App\Domain\Stock\NoFitReportRepository;
 use App\Domain\Stock\PackageItemFinder;
+use App\Domain\Stock\ReceiptTargets;
+use App\Domain\Stock\ScannedCodes;
 use App\Domain\Stock\StockLocks;
+use App\Domain\Stock\StockQueryRepository;
+use App\Domain\Stock\StockReads;
 use App\Domain\Stock\StockRepository;
+use App\Domain\Stock\StockRules;
 use App\Domain\Stock\TransferTaskRepository;
 use App\Domain\Tenant\OwnerRepository;
 use App\Interface\Outbox\OutboxRepository;
@@ -68,14 +73,13 @@ final readonly class InboundServices
             $audit,
         );
         $storage = new InboundStorage($config['storage_root']);
-        $locks = new StockLocks(
-            new LocationRepository($pdo),
-            new StockRepository($pdo),
-            new TransferTaskRepository($pdo),
-            new NoFitReportRepository($pdo),
-            new LocationAssignmentRepository($pdo),
-            $items,
-        );
+        $locations = new LocationRepository($pdo);
+        $assignments = new LocationAssignmentRepository($pdo);
+        $stock = new StockRepository($pdo);
+        $tasks = new TransferTaskRepository($pdo);
+        $noFitReports = new NoFitReportRepository($pdo);
+        $locks = new StockLocks($locations, $stock, $tasks, $noFitReports, $assignments, $items);
+        $reads = new StockReads($stock, $tasks, $noFitReports, $assignments);
         $processor = new InboundFileProcessor(
             $transactions,
             $files,
@@ -107,7 +111,18 @@ final readonly class InboundServices
             ),
             $processor,
             new InboundFileService($transactions, $files, $audit),
-            new ReceivingService($requests, $notices, $noticeLocks, $transitions, $receipts, $unknownGoods, $audit),
+            new ReceivingService(
+                $requests,
+                $notices,
+                $noticeLocks,
+                $transitions,
+                $receipts,
+                $unknownGoods,
+                $noFitReports,
+                new ScannedCodes($locations, $items),
+                $locks,
+                $audit,
+            ),
             new NoticeService(
                 $requests,
                 $notices,
@@ -115,6 +130,7 @@ final readonly class InboundServices
                 $transitions,
                 $receipts,
                 $unknownGoods,
+                $noFitReports,
                 $locks,
                 $items,
                 $owners,
@@ -124,7 +140,14 @@ final readonly class InboundServices
                 new InboundQueryRepository($pdo),
                 $countPending,
                 $items,
+                $notices,
                 new PackageItemFinder($items, self::stockGateway($pdo)),
+                new ReceiptTargets(
+                    new StockQueryRepository($pdo),
+                    $reads,
+                    new StockRules($reads, $stock, $locations, $items),
+                    $locations,
+                ),
             ),
         );
     }

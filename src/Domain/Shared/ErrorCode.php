@@ -47,6 +47,7 @@ enum ErrorCode: string
     case ReportClosed = 'REPORT_CLOSED';
     case TaskNotFound = 'TASK_NOT_FOUND';
     case TaskClosed = 'TASK_CLOSED';
+    case TaskTaken = 'TASK_TAKEN';
     case TaskWrongType = 'TASK_WRONG_TYPE';
     case TaskNotPickedUp = 'TASK_NOT_PICKED_UP';
     case OpenTaskOnLocation = 'OPEN_TASK_ON_LOCATION';
@@ -54,7 +55,6 @@ enum ErrorCode: string
     case SourceNotEmpty = 'SOURCE_NOT_EMPTY';
     case PreviousTargetNotConfirmed = 'PREVIOUS_TARGET_NOT_CONFIRMED';
     case NoPreviousTarget = 'NO_PREVIOUS_TARGET';
-    case CancelBelowReserved = 'CANCEL_BELOW_RESERVED';
 
     case FileNotFound = 'FILE_NOT_FOUND';
     case FileStatusNotAllowed = 'FILE_STATUS_NOT_ALLOWED';
@@ -70,6 +70,10 @@ enum ErrorCode: string
     case PackageAlreadyArrived = 'PACKAGE_ALREADY_ARRIVED';
     case PackageNotArrived = 'PACKAGE_NOT_ARRIVED';
     case PackageHasReceipts = 'PACKAGE_HAS_RECEIPTS';
+    case PackageHasOpenNoFit = 'PACKAGE_HAS_OPEN_NO_FIT';
+    case PackageDone = 'PACKAGE_DONE';
+    case PackageNotDone = 'PACKAGE_NOT_DONE';
+    case PackagesNotDone = 'PACKAGES_NOT_DONE';
     case ItemOnPackage = 'ITEM_ON_PACKAGE';
     case ItemNotOnNotice = 'ITEM_NOT_ON_NOTICE';
     case SurplusNotConfirmed = 'SURPLUS_NOT_CONFIRMED';

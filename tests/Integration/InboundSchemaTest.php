@@ -61,12 +61,13 @@ return static function (Suite $suite): void {
             ]);
         }
         $w->sql(
-            "UPDATE inbound_packages SET status = 'ARRIVED', arrived_by = ?, arrived_at = UTC_TIMESTAMP(3) WHERE id = ?",
-            [$d['user'], $d['package']],
+            "UPDATE inbound_packages SET status = 'ARRIVED', arrived_by = ?, arrived_at = UTC_TIMESTAMP(3), zone_location_id = ?
+             WHERE id = ?",
+            [$d['user'], $w->locations[$w->zone()], $d['package']],
         );
         $w->sql("UPDATE inbound_notices SET status = 'RECEIVING'");
-        $w->location('R1', 'RECEIVING');
-        $received = $w->do('warehouse_worker', 'receive', $d['package'], 'DEMO100', 'R1', 6);
+        $w->location('N1', 'NEW_PART');
+        $received = $w->do('warehouse_worker', 'receive', $d['package'], 'DEMO100', 'N1', 6);
         $d['operation'] = $received->operationId;
         $d['receipt'] = $received->receiptId;
 
@@ -130,6 +131,30 @@ return static function (Suite $suite): void {
         'átvett kolli átvevő nélkül' => [3819, 'inbound_packages', static fn (array $d): array => [
             'notice_id' => $d['notice_t2'], 'owner_id' => $d['t2'], 'package_number' => '70009', 'origin' => 'UNADVISED', 'status' => 'ARRIVED',
         ]],
+        'várt kolli átvételi zónával' => [3819, 'inbound_packages', static fn (array $d): array => [
+            'notice_id' => $d['notice_t2'], 'owner_id' => $d['t2'], 'package_number' => '70009', 'origin' => 'UNADVISED',
+            'zone_location_id' => $d['zone'],
+        ]],
+        'kipakolásra váró kolli nem átvételi zónában' => [1452, 'inbound_packages', static fn (array $d): array => [
+            'notice_id' => $d['notice_t2'], 'owner_id' => $d['t2'], 'package_number' => '70009', 'origin' => 'UNADVISED',
+            'status' => 'ARRIVED', 'arrived_by' => $d['user'], 'arrived_at' => '2030-01-15', 'zone_location_id' => $d['location'],
+        ]],
+        'kész kolli készre jelentő nélkül' => [3819, 'inbound_packages', static fn (array $d): array => [
+            'notice_id' => $d['notice_t2'], 'owner_id' => $d['t2'], 'package_number' => '70009', 'origin' => 'UNADVISED',
+            'status' => 'DONE', 'arrived_by' => $d['user'], 'arrived_at' => '2030-01-15', 'zone_location_id' => $d['zone'],
+        ]],
+        'nyitott jelzés kolli nélkül' => [3819, 'no_fit_reports', static fn (array $d): array => [
+            'owner_id' => $d['t1'], 'item_id' => $d['item'], 'receiving_location_id' => $d['zone'],
+            'standard_location_id' => $d['location'], 'quantity' => 1, 'reported_by' => $d['user'],
+        ]],
+        'jelzés más tulajdonos kollijához' => [1452, 'no_fit_reports', static fn (array $d): array => [
+            'owner_id' => $d['t2'], 'item_id' => $d['foreign'], 'package_id' => $d['package'],
+            'standard_location_id' => $d['location'], 'quantity' => 1, 'reported_by' => $d['user'],
+        ]],
+        'készlet átvételi zónában' => [3819, 'stock', static fn (array $d): array => [
+            'owner_id' => $d['t1'], 'item_id' => $d['item'], 'location_id' => $d['zone'], 'location_type' => 'RECEIVING',
+            'stock_status' => 'AVAILABLE', 'quantity' => 1,
+        ]],
         'idegen cikk a kolliban' => [1452, 'inbound_lines', static fn (array $d): array => $line($d, ['item_id' => $d['foreign']])],
         'azonos beszerzési tétel egy kolliban' => [1062, 'inbound_lines', static fn (array $d): array => $line($d, [
             'package_id' => $d['package'], 'purchase_order_number' => '4500000001',
@@ -173,10 +198,11 @@ return static function (Suite $suite): void {
     foreach ($cases as $name => [$code, $table, $row]) {
         $suite->integration("Beérkezési séma, elutasítva: {$name}", static function (World $w) use ($build, $insert, $line, $code, $table, $row): void {
             $d = $build($w);
-            $d['operation2'] = $w->receive($d['t1'], $d['item'], 'R1', 5)->operationId;
+            $d['operation2'] = $w->receive($d['t1'], $d['item'], 'N1', 5)->operationId;
             $d['other_line'] = $insert($w, 'inbound_lines', $line($d, ['item_id' => $d['item'], 'purchase_order_line' => '000090']));
-            $d['location'] = $w->locations['R1'];
-            $d['new_part'] = $w->location('N1', 'NEW_PART');
+            $d['location'] = $w->locations['N1'];
+            $d['zone'] = $w->locations[$w->zone()];
+            $d['new_part'] = $w->location('N2', 'NEW_PART');
             $w->sql('UPDATE locations SET owner_id = ? WHERE id = ?', [$d['t1'], $d['new_part']]);
             $d['manual'] = $insert($w, 'inbound_shipments', [
                 'source' => 'MANUAL', 'shipment_number' => '500001', 'created_by' => $d['user'],

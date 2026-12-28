@@ -81,7 +81,7 @@ return static function (Suite $suite): void {
         $owner = $w->owner('T1');
         $package = $w->package($owner, [[$w->item($owner, 'P-1'), 5]]);
         $paths = [
-            '/m/receiving', "/m/shipments/{$w->shipmentOf($package)}", "/m/shipments/{$w->shipmentOf($package)}/finish", "/m/packages/{$package}",
+            '/m/receiving', '/m/unpack', "/m/shipments/{$w->shipmentOf($package)}", "/m/shipments/{$w->shipmentOf($package)}/finish", "/m/packages/{$package}",
             // A nem létezőnél a 404-et az adatkérés adja.
             '/m/shipments/999999999', '/m/shipments/999999999/finish', '/m/packages/999999999',
         ];

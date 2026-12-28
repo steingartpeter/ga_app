@@ -17,10 +17,10 @@ return static function (Suite $suite): void {
     $receipts = static function (World $w): callable {
         $owner = $w->owner('T1');
         $item = $w->item($owner, 'P-1');
-        $w->location('R', 'RECEIVING');
+        $w->location('N', 'NEW_PART');
         $package = $w->package($owner, [[$item, 100]]);
 
-        return static fn (): Call => $w->call('warehouse_worker', 'receive', $package, 'P-1', 'R', 4);
+        return static fn (): Call => $w->call('warehouse_worker', 'receive', $package, 'P-1', 'N', 4);
     };
     $cancel = static fn (Call $call): CancelCall => new CancelCall($call->actor, $call->requestId);
     $assertBooked = static function (World $w, int $receipts): void {

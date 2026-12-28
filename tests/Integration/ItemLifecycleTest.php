@@ -77,16 +77,13 @@ return static function (Suite $suite): void {
         return $w->call('admin', 'changeStatus', $item, ItemStatus::Discontinued);
     };
 
-    foreach (['A' => 'standard', 'R' => 'átvételi', 'N' => 'NEW_PART'] as $location => $label) {
+    foreach (['A' => 'standard', 'N' => 'NEW_PART'] as $location => $label) {
         $suite->integration("AC-28 Készlet {$label} helyen: a kivezetés elutasítva, a készlet megnevezve", static function (World $w) use ($discontinue, $location): void {
             $owner = $w->owner('T1');
             if ($location === 'A') {
                 $item = $w->stocked($owner, 'P-1', 'A', 1);
-            } elseif ($location === 'N') {
-                $w->atNewPart($owner, $item = $w->item($owner, 'P-1'), 'N', 1);
             } else {
-                $w->location('R', 'RECEIVING');
-                $w->receive($owner, $item = $w->item($owner, 'P-1'), 'R', 1);
+                $w->atNewPart($owner, $item = $w->item($owner, 'P-1'), 'N', 1);
             }
             $e = $w->refused(ErrorCode::ItemNotClosable, $discontinue($w, $item));
             Assert::contains('készlet: 1 db', $e->getMessage());
@@ -152,15 +149,15 @@ return static function (Suite $suite): void {
         $w->stocked($w->owner('T2'), 'P-1', 'A', 2);
     });
 
-    $suite->integration('AC-30 Felbontás elutasítva, ha közben áru érkezett vagy leltár folyik', static function (World $w) use ($emptied, $release, $discontinue): void {
+    $suite->integration('AC-30 Felbontás elutasítva, amíg leltár folyik; közben érkezett, zárolt helyre tett áru nem akadály', static function (World $w) use ($emptied, $release, $discontinue): void {
         $item = $emptied($w);
         $w->run($discontinue($w, $item));
         $w->setLocationStatus('A', 'COUNTING');
         $w->refused(ErrorCode::ItemNotClosable, $release($w, $item));
         $w->setLocationStatus('A', 'ACTIVE');
-        $w->location('R', 'RECEIVING');
-        $w->receive($w->ownerOf('A'), $item, 'R', 1);
-        $w->refused(ErrorCode::ItemNotClosable, $release($w, $item));
+        // A kivezetett cikk áruja csak zárolt helyre kerülhet; a standard helyre csak hibás előzményből juthatna.
+        $w->receive($w->ownerOf('A'), $item, 'Z', 1);
+        $w->run($release($w, $item));
     });
 
     $suite->integration('Fizikailag nem üres helynél felbontás helyett leltárkérés készül (3.6)', static function (World $w) use ($emptied, $release, $discontinue): void {
@@ -175,9 +172,7 @@ return static function (Suite $suite): void {
         $item = $emptied($w);
         $w->run($discontinue($w, $item));
         $w->do('admin', 'changeStatus', $item, ItemStatus::Active);
-        $w->location('R', 'RECEIVING');
-        $w->receive($w->ownerOf('A'), $item, 'R', 3);
-        $w->do('warehouse_worker', 'putAway', 'R', 'P-1', 3, 'A');
+        $w->receive($w->ownerOf('A'), $item, 'A', 3);
         Assert::same([3, 0], $w->stock($item, 'A'));
     });
 

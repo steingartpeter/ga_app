@@ -6,6 +6,8 @@ namespace App\Http\Controllers;
 
 use App\Core\JsonObject;
 use App\Core\Response;
+use App\Domain\Inbound\PackageStatus;
+use App\Domain\Shared\Page;
 use App\Domain\Stock\StockStatus;
 use App\Http\Context;
 use App\Http\ReceivingJson;
@@ -16,6 +18,31 @@ final readonly class PackageController
 {
     public function __construct(private WarehouseServices $warehouse)
     {
+    }
+
+    /** A kipakolásra váró kollik; más állapot listája nincs. */
+    public function waiting(Context $context): Response
+    {
+        $request = $context->request;
+        if ($request->queryString('status') !== PackageStatus::Arrived->value) {
+            throw JsonObject::invalid('status');
+        }
+
+        return Response::data(ReceivingJson::packagePage($this->warehouse->inbound()->overview->waitingPackages(
+            $context->user()->actor,
+            $request->queryString('number'),
+            new Page($request->queryInt('page', 1), $request->queryInt('size', 50)),
+        )));
+    }
+
+    public function pendingItems(Context $context): Response
+    {
+        $request = $context->request;
+
+        return Response::data($this->warehouse->inbound()->overview->pendingItems(
+            $context->user()->actor,
+            new Page($request->queryInt('page', 1), $request->queryInt('size', 50)),
+        ));
     }
 
     public function show(Context $context): Response
@@ -46,6 +73,24 @@ final readonly class PackageController
     public function undoArrival(Context $context): Response
     {
         return Response::data($this->warehouse->inbound()->receiving->undoArrival(
+            $context->user()->actor,
+            $context->request->requestId(),
+            $context->parameters['id'],
+        )->toArray());
+    }
+
+    public function finish(Context $context): Response
+    {
+        return Response::data($this->warehouse->inbound()->receiving->finishPackage(
+            $context->user()->actor,
+            $context->request->requestId(),
+            $context->parameters['id'],
+        )->toArray());
+    }
+
+    public function reopen(Context $context): Response
+    {
+        return Response::data($this->warehouse->inbound()->receiving->reopenPackage(
             $context->user()->actor,
             $context->request->requestId(),
             $context->parameters['id'],

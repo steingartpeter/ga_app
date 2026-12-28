@@ -13,7 +13,8 @@ use PDO;
 final class NoticeRepository extends Repository
 {
     private const string SELECT_NOTICE = 'SELECT id, shipment_id, shipment_number, owner_id, status FROM inbound_notices';
-    private const string SELECT_PACKAGE = 'SELECT id, notice_id, owner_id, package_number, status, arrived_by, arrived_at
+    private const string SELECT_PACKAGE = 'SELECT id, notice_id, owner_id, package_number, status, arrived_by, arrived_at,
+            zone_location_id, done_by, done_at
         FROM inbound_packages';
 
     /**
@@ -185,6 +186,17 @@ final class NoticeRepository extends Repository
         ) !== [];
     }
 
+    /** NULL: a kolliban nincs ilyen cikk. */
+    public function isAdvised(int $packageId, int $itemId): ?bool
+    {
+        $line = $this->row(
+            'SELECT origin FROM inbound_lines WHERE package_id = :package_id AND item_id = :item_id LIMIT 1',
+            ['package_id' => $packageId, 'item_id' => $itemId],
+        );
+
+        return $line === null ? null : $line['origin'] === 'ADVISED';
+    }
+
     // ---------------------------------------------------------------- Avizó
 
     public function find(int $id): ?Notice
@@ -247,27 +259,68 @@ final class NoticeRepository extends Repository
         )[0] ?? null;
     }
 
-    /** A szállítmány bármely tulajdonosának van-e átvett kollija. */
+    /** A szállítmány bármely tulajdonosának van-e megérkezett kollija, készre jelentett is. */
     public function hasArrivedPackage(int $shipmentId): bool
     {
         return $this->ids(
             "SELECT p.id FROM inbound_packages p JOIN inbound_notices n ON n.id = p.notice_id
-             WHERE n.shipment_id = :shipment_id AND p.status = 'ARRIVED' LIMIT 1",
+             WHERE n.shipment_id = :shipment_id AND p.status <> 'EXPECTED' LIMIT 1",
             ['shipment_id' => $shipmentId],
         ) !== [];
     }
 
-    /** @param int|null $userId az átvevő; NULL: a kolli újra várt */
-    public function setPackageArrival(int $id, ?int $userId): void
+    /**
+     * A szállítmány folyamatban lévő avizóinak átvett, de még nem kész kollijai. A befejezett avizóké nem akadály: az
+     * átállás előtt átvett kolli ARRIVED maradt, és csak az avizó visszaadása után jelenthető készre.
+     *
+     * @return list<Package>
+     */
+    public function packagesNotDone(int $shipmentId): array
+    {
+        return array_map(Package::fromRow(...), $this->execute(
+            self::SELECT_PACKAGE . " WHERE status = 'ARRIVED'
+                 AND notice_id IN (
+                     SELECT id FROM inbound_notices WHERE shipment_id = :shipment_id AND status = 'RECEIVING'
+                 )
+             ORDER BY id",
+            ['shipment_id' => $shipmentId],
+        )->fetchAll(PDO::FETCH_ASSOC));
+    }
+
+    public function arrivePackage(int $id, int $zoneId, int $userId): void
     {
         $this->execute(
-            'UPDATE inbound_packages SET status = :status, arrived_by = :arrived_by, arrived_at = '
-            . ($userId === null ? 'NULL' : 'UTC_TIMESTAMP(3)') . ' WHERE id = :id',
-            [
-                'status' => ($userId === null ? PackageStatus::Expected : PackageStatus::Arrived)->value,
-                'arrived_by' => $userId,
-                'id' => $id,
-            ],
+            "UPDATE inbound_packages
+             SET status = 'ARRIVED', zone_location_id = :zone_id, arrived_by = :user_id, arrived_at = UTC_TIMESTAMP(3)
+             WHERE id = :id",
+            ['zone_id' => $zoneId, 'user_id' => $userId, 'id' => $id],
+        );
+    }
+
+    /** A kolli újra várt. */
+    public function undoArrival(int $id): void
+    {
+        $this->execute(
+            "UPDATE inbound_packages
+             SET status = 'EXPECTED', zone_location_id = NULL, arrived_by = NULL, arrived_at = NULL WHERE id = :id",
+            ['id' => $id],
+        );
+    }
+
+    public function finishPackage(int $id, int $userId): void
+    {
+        $this->execute(
+            "UPDATE inbound_packages SET status = 'DONE', done_by = :user_id, done_at = UTC_TIMESTAMP(3) WHERE id = :id",
+            ['user_id' => $userId, 'id' => $id],
+        );
+    }
+
+    /** A kolli újra kipakolásra vár; az átvétele és a zónája megmarad. */
+    public function reopenPackage(int $id): void
+    {
+        $this->execute(
+            "UPDATE inbound_packages SET status = 'ARRIVED', done_by = NULL, done_at = NULL WHERE id = :id",
+            ['id' => $id],
         );
     }
 

@@ -45,24 +45,17 @@ final readonly class ReceiptGateway implements InboundGateway
         ));
     }
 
-    public function lockForReceipt(int $packageId, int $itemId, int $quantity, bool $surplusConfirmed): bool
+    public function isAdvised(int $packageId, int $itemId): ?bool
     {
-        // Az ANNOUNCED avizónak nem lehet átvett kollija; az üzenet így a dolgozó teendőjét nevezi meg.
-        $package = $this->lockPackage($packageId, NoticeStatus::Receiving, NoticeStatus::Announced);
-        if ($package->status !== PackageStatus::Arrived) {
-            throw new ConflictException(
-                ErrorCode::PackageNotArrived,
-                "A(z) {$package->number} kolli átvételét előbb a kolli beolvasásával kell igazolni.",
-                ['package_id' => $packageId],
-            );
-        }
-        $lines = $this->receipts->lockLines($packageId, $itemId);
-        if ($lines === []) {
-            throw PackageItemFinder::notOnNotice(['known_item' => true]);
-        }
+        return $this->notices->isAdvised($packageId, $itemId);
+    }
+
+    public function lockForReceipt(int $packageId, int $itemId, int $quantity, bool $surplusConfirmed): void
+    {
+        $lines = $this->lockUnpackedLines($packageId, $itemId);
         if (!$lines[0]->isAdvised) {
             // A felvételével a jogosult már engedélyezte; várt mennyisége nincs, így megerősítendő többlete sem.
-            return false;
+            return;
         }
         $expected = array_sum(array_map(static fn (NoticeLine $line): int => $line->expected, $lines));
         $received = array_sum(array_map(static fn (NoticeLine $line): int => $line->actual(), $lines));
@@ -75,8 +68,11 @@ final readonly class ReceiptGateway implements InboundGateway
                 ['expected' => $expected, 'received' => $received, 'total' => $total],
             );
         }
+    }
 
-        return true;
+    public function lockForNoFit(int $packageId, int $itemId): void
+    {
+        $this->lockUnpackedLines($packageId, $itemId);
     }
 
     public function recordReceipt(
@@ -150,6 +146,16 @@ final readonly class ReceiptGateway implements InboundGateway
             $this->receipts->addCountPending($lineId, $part);
         }
         $this->receipts->markCountRequested($receipt->id, $userId, $reason, $quantity);
+    }
+
+    /** Kipakolásra váró kolli és a cikk tételei. @return non-empty-list<NoticeLine> */
+    private function lockUnpackedLines(int $packageId, int $itemId): array
+    {
+        // Az ANNOUNCED avizónak nem lehet átvett kollija; az üzenet így a dolgozó teendőjét nevezi meg.
+        $this->lockPackage($packageId, NoticeStatus::Receiving, NoticeStatus::Announced)->assertArrived();
+        $lines = $this->receipts->lockLines($packageId, $itemId);
+
+        return $lines !== [] ? $lines : throw PackageItemFinder::notOnNotice(['known_item' => true]);
     }
 
     private function lockPackage(int $packageId, NoticeStatus ...$allowed): Package

@@ -30,12 +30,22 @@ interface InboundGateway
     public function itemsOnPackage(int $packageId, array $itemIds): array;
 
     /**
-     * A cikk és a tulajdonos zárolása után, a könyvelés előtt: zárolja az avizót, a kollit és a cikk tételeit, majd
-     * ellenőrzi az állapotukat és a többlet megerősítését.
-     *
-     * @return bool a cikk ACTIVE állapotában befogadott avizón szerepel-e
+     * A cikk ACTIVE állapotában befogadott avizón szerepel-e, zárolás nélkül: a tétel eredete nem változik, és egy cikk egy
+     * kolliban egyféle eredetű. NULL: a kolliban nincs ilyen cikk.
      */
-    public function lockForReceipt(int $packageId, int $itemId, int $quantity, bool $surplusConfirmed): bool;
+    public function isAdvised(int $packageId, int $itemId): ?bool;
+
+    /**
+     * A cikk és a tulajdonos zárolása után, a könyvelés előtt: zárolja az avizót, a kollit és a cikk tételeit, majd
+     * ellenőrzi, hogy a kolli kipakolásra vár, a cikk szerepel benne, és a többletet megerősítették.
+     */
+    public function lockForReceipt(int $packageId, int $itemId, int $quantity, bool $surplusConfirmed): void;
+
+    /**
+     * Mint a lockForReceipt(), a „nem fér el” jelzéshez. Az avizó zárja miatt a kolli nem jelenthető készre, mielőtt a
+     * jelzés véglegesül.
+     */
+    public function lockForNoFit(int $packageId, int $itemId): void;
 
     /**
      * A lockForReceipt() és a RECEIPT könyvelése után: átvételi sor, és a darabok elosztása a tételek között.

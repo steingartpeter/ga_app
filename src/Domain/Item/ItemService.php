@@ -121,18 +121,38 @@ final readonly class ItemService
         });
     }
 
-    /** Egy darab mérete és súlya; a standard hely kijelölésének feltétele, később is javítható. */
-    public function recordDimensions(Actor $actor, int $itemId, ItemDimensions $dimensions): void
-    {
+    /**
+     * Egy darab mérete és súlya; a standard hely kijelölésének feltétele, később is javítható.
+     *
+     * @param ItemDimensions|null $previous amit a felhasználó az űrlapon látott; NULL: nem volt rögzítve. Ha közben más
+     *                                      módosította, a mentés elutasított. A már kért értékek ismétlése siker.
+     */
+    public function recordDimensions(
+        Actor $actor,
+        int $itemId,
+        ItemDimensions $dimensions,
+        ?ItemDimensions $previous,
+    ): void {
         $actor->requireAny(Permission::AssignmentCreate);
+        $dimensions->assertWithinLimits();
 
-        $this->transactions->run(function () use ($actor, $itemId, $dimensions): void {
+        $this->transactions->run(function () use ($actor, $itemId, $dimensions, $previous): void {
             $seen = $this->items->find($itemId);
             if ($seen === null || !$actor->canSeeOwner($seen->ownerId)) {
                 throw self::notFound();
             }
             $item = $this->locks->itemRows([$itemId])[$itemId];
-
+            $current = $item->dimensions?->toArray();
+            if ($current === $dimensions->toArray()) {
+                return;
+            }
+            if ($current !== $previous?->toArray()) {
+                throw new ConflictException(
+                    ErrorCode::ConcurrentChange,
+                    'A cikk méreteit közben más módosította. Ellenőrizze a mostani értékeket.',
+                    ['dimensions' => $current],
+                );
+            }
             $this->items->updateDimensions($itemId, $dimensions);
             $this->audit->record(
                 $actor,
@@ -140,7 +160,7 @@ final readonly class ItemService
                 'item.record_dimensions',
                 'item',
                 $itemId,
-                old: $item->dimensions?->toArray(),
+                old: $current,
                 new: $dimensions->toArray(),
             );
         });

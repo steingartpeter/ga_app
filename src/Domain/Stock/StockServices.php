@@ -25,6 +25,7 @@ final readonly class StockServices
     private function __construct(
         public StockMovementService $movements,
         public ItemService $items,
+        public StockOverview $overview,
     ) {
     }
 
@@ -45,13 +46,15 @@ final readonly class StockServices
         $owners = new OwnerRepository($pdo);
         $audit = new AuditLog($pdo);
         $locks = new StockLocks($locations, $stock, $tasks, $reports, $assignments, $items);
+        $codes = new ScannedCodes($locations, $items);
+        $reads = new StockReads($stock, $tasks, $reports, $assignments);
         $closureCheck = new ItemClosureCheck($locks, $locations, $picking, $orders, $inbound, $inventory);
 
         return new self(
             new StockMovementService(
                 new RequestExecutor($transactions, new RequestRepository($pdo)),
                 $locks,
-                new StockRules($locks, $stock, $assignments, $items),
+                new StockRules($locks, $stock, $locations, $items),
                 new StockLedger($stock, new OperationRepository($pdo), $locations, $assignments),
                 $closureCheck,
                 $stock,
@@ -67,8 +70,18 @@ final readonly class StockServices
                 $orders,
                 $inbound,
                 new PackageItemFinder($items, $inbound),
+                $codes,
             ),
             new ItemService($transactions, $items, $owners, $locks, $closureCheck, $audit),
+            new StockOverview(
+                new StockQueryRepository($pdo),
+                $reads,
+                new StockRules($reads, $stock, $locations, $items),
+                $codes,
+                $stock,
+                $locations,
+                $picking,
+            ),
         );
     }
 }

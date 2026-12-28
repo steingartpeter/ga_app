@@ -20,16 +20,17 @@ return static function (Suite $suite): void {
     };
     $package = static function (World $w, bool $arrived = true): int {
         $owner = $w->owner('T1');
-        $w->location('R1', 'RECEIVING');
-        $w->location('R2', 'RECEIVING');
+        $w->location('N1', 'NEW_PART');
+        $w->location('N2', 'NEW_PART');
 
         return $w->package($owner, [[$w->item($owner, 'P-1'), 100]], $arrived);
     };
-    $receive = static fn (World $w, int $id, int $quantity, string $location = 'R1', bool $confirmed = false): Call
+    $receive = static fn (World $w, int $id, int $quantity, string $location = 'N1', bool $confirmed = false): Call
         => $w->call('warehouse_worker', 'receive', $id, 'P-1', $location, $quantity, StockStatus::Available, $confirmed);
     $finish = static fn (World $w, int $id): Call => $w->call('warehouse_worker', 'finishReceiving', $w->shipmentOf($id));
+    $done = static fn (World $w, int $id): Call => $w->call('warehouse_worker', 'finishPackage', $id);
 
-    foreach (['azonos' => 'R1', 'eltérő' => 'R2'] as $label => $location) {
+    foreach (['azonos' => 'N1', 'eltérő' => 'N2'] as $label => $location) {
         $suite->integration("AC-63 Két dolgozó egyszerre 60-60 darabot igazol {$label} helyre: a második megerősítést kér", static function (World $w) use ($package, $receive, $location, $noDeadlock): void {
             $id = $package($w);
             [$first, $second] = $outcomes = $w->race($receive($w, $id, 60), $receive($w, $id, 60, $location));
@@ -42,36 +43,91 @@ return static function (Suite $suite): void {
         });
     }
 
-    $suite->integration('AC-73 Átvétel és befejezés egyszerre, az átvétel az első: a befejezés a friss mennyiséggel értékel', static function (World $w) use ($package, $receive, $finish, $noDeadlock): void {
+    $suite->integration('AC-165 Könyvelés és készre jelentés egyszerre, a könyvelés az első: beleszámít, a kolli kész', static function (World $w) use ($package, $receive, $finish, $done, $noDeadlock): void {
         $id = $package($w);
-        $outcomes = $w->race($receive($w, $id, 100), $finish($w, $id));
+        $outcomes = $w->race($receive($w, $id, 100), $done($w, $id));
         array_walk($outcomes, static fn ($outcome) => $outcome->assertSuccess());
-        Assert::same('CLOSED', $w->noticeStatus($w->noticeOf($id)));
+        $w->run($finish($w, $id));
+        Assert::same([[100], 'CLOSED'], [$w->received($id), $w->noticeStatus($w->noticeOf($id))]);
         $noDeadlock($outcomes);
     });
 
-    $suite->integration('AC-73 Átvétel és befejezés egyszerre, a befejezés az első: az átvétel könyvelés nélkül elutasítva', static function (World $w) use ($package, $receive, $finish, $noDeadlock): void {
+    $suite->integration('AC-165 Könyvelés és készre jelentés egyszerre, a készre jelentés az első: nincs készlethatás', static function (World $w) use ($package, $receive, $done, $noDeadlock): void {
         $id = $package($w);
-        [$first, $second] = $outcomes = $w->race($finish($w, $id), $receive($w, $id, 100));
+        [$first, $second] = $outcomes = $w->race($done($w, $id), $receive($w, $id, 100));
         $first->assertSuccess();
-        $second->assertRefused(ErrorCode::NoticeStatusNotAllowed);
-        Assert::contains('már befejeződött', $second->error['message']);
-        Assert::same([0, [0]], [$w->count('stock_movements'), $w->received($id)]);
+        $second->assertRefused(ErrorCode::PackageDone);
+        Assert::same([0, [0], null], [$w->count('stock_movements'), $w->received($id), $w->ownerOf('N1')]);
         $noDeadlock($outcomes);
     });
 
-    $suite->integration('Két befejezés egyszerre: az első nyer, egyetlen visszajelzés készül', static function (World $w) use ($package, $receive, $finish): void {
+    $suite->integration('AC-160 Újranyitás és könyvelés egyszerre: a zárra váró könyvelés már az újranyitott kollit látja', static function (World $w) use ($package, $receive, $done, $noDeadlock): void {
+        $id = $package($w);
+        $w->run($done($w, $id));
+        [$first, $second] = $outcomes = $w->race($w->call('warehouse_worker', 'reopenPackage', $id), $receive($w, $id, 5));
+        $first->assertSuccess();
+        $second->assertSuccess();
+        Assert::same([5], $w->received($id));
+        $noDeadlock($outcomes);
+    });
+
+    $suite->integration('AC-160 Ugyanazt a kollit ketten egyszerre jelentik késznek: a második elutasítva', static function (World $w) use ($package, $done, $noDeadlock): void {
+        $id = $package($w);
+        [$first, $second] = $outcomes = $w->race($done($w, $id), $done($w, $id));
+        $first->assertSuccess();
+        $second->assertRefused(ErrorCode::PackageDone);
+        $noDeadlock($outcomes);
+    });
+
+    foreach (['a jelzés' => true, 'a készre jelentés' => false] as $label => $reportFirst) {
+        $suite->integration("AC-161 „Nem fér el” jelzés és készre jelentés egyszerre, {$label} az első: a második elutasítva", static function (World $w) use ($reportFirst, $done, $noDeadlock): void {
+            $w->example();
+            $calls = [$w->call('warehouse_worker', 'reportNoFit', $w->openPackage, 'P-1', 60), $done($w, $w->openPackage)];
+            [$first, $second] = $outcomes = $w->race(...($reportFirst ? $calls : array_reverse($calls)));
+            $first->assertSuccess();
+            $second->assertRefused($reportFirst ? ErrorCode::PackageHasOpenNoFit : ErrorCode::PackageDone);
+            $noDeadlock($outcomes);
+        });
+    }
+
+    foreach (['az újranyitás' => true, 'a befejezés' => false] as $label => $reopenFirst) {
+        $suite->integration("AC-162 Kolli újranyitása és az átvétel befejezése egyszerre, {$label} az első: a második elutasítva", static function (World $w) use ($package, $done, $finish, $reopenFirst, $noDeadlock): void {
+            $id = $package($w);
+            $w->run($done($w, $id));
+            $calls = [$w->call('warehouse_worker', 'reopenPackage', $id), $finish($w, $id)];
+            [$first, $second] = $outcomes = $w->race(...($reopenFirst ? $calls : array_reverse($calls)));
+            $first->assertSuccess();
+            $second->assertRefused($reopenFirst ? ErrorCode::PackagesNotDone : ErrorCode::NoticeStatusNotAllowed);
+            Assert::same($reopenFirst ? 'RECEIVING' : 'DISCREPANCY', $w->noticeStatus($w->noticeOf($id)));
+            $noDeadlock($outcomes);
+        });
+    }
+
+    foreach (['a készre jelentés' => true, 'a befejezés' => false] as $label => $doneFirst) {
+        $suite->integration("AC-73 Kolli készre jelentése és az átvétel befejezése egyszerre, {$label} az első", static function (World $w) use ($package, $done, $finish, $doneFirst, $noDeadlock): void {
+            $id = $package($w);
+            $calls = [$done($w, $id), $finish($w, $id)];
+            [$first, $second] = $outcomes = $w->race(...($doneFirst ? $calls : [...array_reverse($calls), "WHERE status = 'ARRIVED'"]));
+            $doneFirst ? $first->assertSuccess() : $first->assertRefused(ErrorCode::PackagesNotDone);
+            $second->assertSuccess();
+            Assert::same($doneFirst ? 'DISCREPANCY' : 'RECEIVING', $w->noticeStatus($w->noticeOf($id)));
+            $noDeadlock($outcomes);
+        });
+    }
+
+    $suite->integration('Két befejezés egyszerre: az első nyer, egyetlen visszajelzés készül', static function (World $w) use ($package, $receive, $finish, $done): void {
         $id = $package($w);
         $w->run($receive($w, $id, 100));
+        $w->run($done($w, $id));
         [$first, $second] = $w->race($finish($w, $id), $finish($w, $id));
         $first->assertSuccess();
         $second->assertRefused(ErrorCode::NoticeStatusNotAllowed);
         Assert::same(1, $w->count('outbox_messages'));
     });
 
-    $suite->integration('Két eltéréslezárás egyszerre: az első nyer, egyetlen visszajelzés készül', static function (World $w) use ($package, $finish): void {
+    $suite->integration('Két eltéréslezárás egyszerre: az első nyer, egyetlen visszajelzés készül', static function (World $w) use ($package): void {
         $id = $package($w);
-        $w->run($finish($w, $id));
+        $w->finishShipment($w->shipmentOf($id));
         $close = static fn (string $role): Call => $w->call($role, 'closeDiscrepancy', $w->noticeOf($id), 'Hiányzik');
         [$first, $second] = $w->race($close('warehouse_manager'), $close('trouble_shooter'));
         $first->assertSuccess();
@@ -84,7 +140,7 @@ return static function (Suite $suite): void {
             $id = $package($w, false);
             $calls = [
                 $w->call('warehouse_manager', 'cancelShipment', $w->shipmentOf($id), 'Tévesen küldött'),
-                $w->call('warehouse_worker', 'arrivePackage', $w->shipmentOf($id), 'K-1'),
+                $w->arriveCall($w->shipmentOf($id), 'K-1'),
             ];
             $calls = $cancelFirst ? $calls : array_reverse($calls);
             [$first, $second] = $outcomes = $w->race($calls[0], $calls[1]);
@@ -97,7 +153,7 @@ return static function (Suite $suite): void {
 
     $suite->integration('Ugyanazt a kollit ketten egyszerre olvassák be: a második elutasítva', static function (World $w) use ($package): void {
         $id = $package($w, false);
-        $arrive = static fn (): Call => $w->call('warehouse_worker', 'arrivePackage', $w->shipmentOf($id), 'K-1');
+        $arrive = static fn (): Call => $w->arriveCall($w->shipmentOf($id), 'K-1');
         [$first, $second] = $w->race($arrive(), $arrive());
         $first->assertSuccess();
         $second->assertRefused(ErrorCode::PackageAlreadyArrived);
@@ -109,7 +165,7 @@ return static function (Suite $suite): void {
         [$first, $second] = $w->race($undo(), $receive($w, $id, 5));
         $first->assertSuccess();
         $second->assertRefused(ErrorCode::PackageNotArrived);
-        $w->do('warehouse_worker', 'arrivePackage', $w->shipmentOf($id), 'K-1');
+        $w->arrive($w->shipmentOf($id), 'K-1');
         [$first, $second] = $w->race($receive($w, $id, 5), $undo());
         $first->assertSuccess();
         $second->assertRefused(ErrorCode::PackageHasReceipts);
@@ -121,7 +177,7 @@ return static function (Suite $suite): void {
             $w->do('trouble_shooter', 'addPackage', $w->noticeOf($id), new ManualPackage('K-9', ['P-1']));
             $calls = [
                 $w->call('warehouse_worker', 'undoArrival', $id),
-                $w->call('warehouse_worker', 'arrivePackage', $w->shipmentOf($id), 'K-9'),
+                $w->arriveCall($w->shipmentOf($id), 'K-9'),
             ];
             [$first, $second] = $outcomes = $w->race(...($undoFirst ? $calls : array_reverse($calls)));
             $first->assertSuccess();
@@ -138,10 +194,10 @@ return static function (Suite $suite): void {
             $w->inbox()->run();
             [$id] = $w->column("SELECT id FROM inbound_packages WHERE package_number = '70001'");
             $shipment = $w->shipmentOf($id);
-            $w->do('warehouse_worker', 'arrivePackage', $shipment, '70001');
+            $w->arrive($shipment, '70001');
             $calls = [
                 $w->call('warehouse_worker', 'undoArrival', $id),
-                $w->call('warehouse_worker', 'arrivePackage', $shipment, '70002'),
+                $w->arriveCall($shipment, '70002'),
             ];
             [$first, $second] = $outcomes = $w->race(...($undoFirst ? $calls : array_reverse($calls)));
             $first->assertSuccess();
@@ -160,15 +216,20 @@ return static function (Suite $suite): void {
                     ? $w->call('warehouse_worker', $method, $w->shipmentOf($id))
                     : $w->call('warehouse_worker', $method, $w->noticeOf($id), 'Doboz', 1);
                 $undo = $w->call('warehouse_worker', 'undoArrival', $id);
-                [$first, $second] = $outcomes = $w->race(...($undoFirst ? [$undo, $other] : [$other, $undo]));
-                $first->assertSuccess();
-                $bothSucceed = !$undoFirst && $method === 'reportUnknownGoods';
-                $bothSucceed ? $second->assertSuccess() : $second->assertRefused(ErrorCode::NoticeStatusNotAllowed);
-                $expected = match (true) {
-                    $undoFirst => 'ANNOUNCED',
-                    $method === 'finishReceiving' => 'DISCREPANCY',
-                    default => 'RECEIVING',
-                };
+                [$first, $second] = $outcomes = $w->race(
+                    ...($undoFirst ? [$undo, $other] : [$other, $undo]),
+                    // Az elutasított befejezés nem ér el a tranzakció végéig: a nyitott kollik keresése után áll meg.
+                    ...(!$undoFirst && $method === 'finishReceiving' ? ["WHERE status = 'ARRIVED'"] : []),
+                );
+                if ($undoFirst) {
+                    $first->assertSuccess();
+                    $second->assertRefused(ErrorCode::NoticeStatusNotAllowed);
+                } else {
+                    // Kipakolásra váró kollival az átvétel nem fejezhető be, az ismeretlen áru jelezhető.
+                    $method === 'finishReceiving' ? $first->assertRefused(ErrorCode::PackagesNotDone) : $first->assertSuccess();
+                    $second->assertSuccess();
+                }
+                $expected = $undoFirst || $method === 'finishReceiving' ? 'ANNOUNCED' : 'RECEIVING';
                 Assert::same($expected, $w->noticeStatus($w->noticeOf($id)));
                 $noDeadlock($outcomes);
             });
@@ -186,13 +247,13 @@ return static function (Suite $suite): void {
         $noDeadlock($outcomes);
     });
 
-    $suite->integration('Javítás és betárolás egyszerre: a javítás a friss készletet látja, és leltárkérés készül', static function (World $w) use ($package, $receive, $noDeadlock): void {
+    $suite->integration('Javítás és a standard hely kijelölése egyszerre: a javítás a friss készletet látja, és leltárkérés készül', static function (World $w) use ($package, $receive, $noDeadlock): void {
         $id = $package($w);
-        $w->location('N', 'NEW_PART');
+        $w->location('A');
         $receipt = $w->run($receive($w, $id, 100))->receiptId;
         [$first, $second] = $outcomes = $w->race(
-            $w->call('warehouse_worker', 'putAway', 'R1', 'P-1', 100, 'N'),
-            $w->call('trouble_shooter', 'correctReceipt', $receipt, 90, 'Elszámolás', 'N'),
+            $w->assignCall('N1', 'P-1', 'A'),
+            $w->call('trouble_shooter', 'correctReceipt', $receipt, 90, 'Elszámolás', 'A'),
         );
         $first->assertSuccess();
         $second->assertSuccess();

@@ -62,7 +62,7 @@ Fejlesztéshez elég a `php -S localhost:8000 -t public`: a böngészők többs�
 - Egy fájl pontosan egy SQL-utasítás. A DDL implicit commitot végez, ezért több utasítás félig lefuthatna; egyetlen utasítást a szerver vagy teljesen végrehajt, vagy sehogy. Több utasítást a futtató elutasít.
 - A `schema_migrations` tárolja a sorszámot, a tartalom SHA-256 lenyomatát és az állapotot.
 - A futtató megáll, ha egy lefuttatott fájl megváltozott vagy hiányzik, ha egy új fájl sorszáma kisebb az utolsónál, vagy ha már fut egy másik migráció.
-- Szerverhiba után az adatbázis változatlan: a fájl javítható és újra futtatható.
+- Szerverhiba után az adatbázis változatlan: a fájl javítható és újra futtatható. Ha a meglévő adat sért egy új szabályt, a fájl `-- Hiba esetén:` megjegyzése „Lehetséges ok” néven a hibaüzenetben is megjelenik.
 - Ha a folyamat vagy a kapcsolat futás közben megszakad, a bejegyzés `RUNNING` marad, és a futtató nem lép tovább. A kezelő megnézi, hogy az utasítás hatása megvan-e, majd lezárja:
 
 ```bash
@@ -70,6 +70,28 @@ php bin/migrate.php status
 php bin/migrate.php resolve 0014 applied   # a hatása megvan
 php bin/migrate.php resolve 0014 pending   # nincs meg, fusson újra
 ```
+
+**Átállás a kollinkénti kipakolásra (0054–0058).** Az átvételi zónában ezentúl készlet nem állhat. A migrációk adatot nem törölnek és nem írnak át; ha a régi folyamatból nyitott tétel maradt, az első érintett fájl érthető hibával megáll.
+
+**Mind a négy ellenőrzést az első új migráció (0054) ELŐTT kell elvégezni.** A fájlok külön véglegesülnek: ha például csak a 0055 áll meg, a 0054 már életben van, és a korábbi programváltozat az átvételi helyre nem tud könyvelni, tehát a nyitott tételt sem lehet vele biztonsággal lezárni. A korábbi programváltozattal:
+
+1. a jelzésből indult nyitott áthelyezéseket igazolni kell;
+2. a nyitott „nem fér el” jelzéseket rendezni (és a belőlük induló áthelyezést igazolni) vagy visszavonni kell;
+3. a `RECEIVING` helyen álló készletet be kell tárolni, vagy az átvételét nullára javítani;
+4. ha egy üres `RECEIVING` helynek mégis van tulajdonosa, a `locations` és a `stock` eltérését ki kell vizsgálni.
+
+Ezután a program és a cron-folyamatok leállítása, majd ez a lekérdezés. Csak akkor indítható a migráció, ha mind a négy érték nulla:
+
+```sql
+SELECT
+    (SELECT COUNT(*) FROM transfer_tasks
+     WHERE no_fit_report_id IS NOT NULL AND status IN ('PENDING', 'IN_PROGRESS')) AS open_report_transfers,
+    (SELECT COUNT(*) FROM no_fit_reports WHERE status = 'OPEN') AS open_reports,
+    (SELECT COUNT(*) FROM stock WHERE location_type = 'RECEIVING') AS receiving_stock,
+    (SELECT COUNT(*) FROM locations WHERE type = 'RECEIVING' AND owner_id IS NOT NULL) AS owned_receiving_locations;
+```
+
+A régi mozgások, jelzések és feladatok előzményként megmaradnak. A már megérkezett kollik `ARRIVED` állapotúak maradnak, ismeretlen zónával; folyamatban lévő avizónál a befejezéshez készre kell jelenteni őket. A már befejezett avizó régi kollija nem akadály, és csak az avizó visszaadása után vár újra kipakolásra.
 
 ## Táblák
 
@@ -86,8 +108,8 @@ php bin/migrate.php resolve 0014 pending   # nincs meg, fusson újra
 | `processed_requests` | Feldolgozott kérések és válaszuk | Idempotencia |
 | `stock_operations` | Készletművelet: típus, mennyiség, ok, hivatkozás, felhasználó, idő | Csak bővíthető |
 | `stock_movements` | A művelet előjeles sorai helyenként | Csak bővíthető |
-| `no_fit_reports` | „Nem fér el” jelzések | |
-| `transfer_tasks` | Teljes áthelyezés, zárolás, feloldás | |
+| `no_fit_reports` | „Nem fér el” jelzések | A `package_id` a kolli, amelyben a maradék vár; a `receiving_location_id` csak az átállás előtti jelzések előzménye |
+| `transfer_tasks` | Teljes áthelyezés, zárolás, feloldás | A `putaway_operation_id` és az `outstanding_*` oszlopok csak az átállás előtti, lezárt feladatok előzménye |
 | `count_requests` | Leltárkérések | A leltármodul bővíti |
 | `audit_log` | Műveleti napló | Csak bővíthető |
 
@@ -101,8 +123,8 @@ Fájlcsatornák és beérkeztetés:
 | `inbound_files`, `inbound_file_errors` | Letöltött fájlok és hibáik | SHA-256 szerint egyedi; a hibák csak bővíthetők |
 | `inbound_shipments` | Kamionok | Nincs tulajdonosa, mert közös lehet |
 | `inbound_notices` | Avizó: egy kamion egy tulajdonosra eső része | Ezen van az állapot; az `original_notice_id` a korábban lezárt vagy visszavont avizóra mutat |
-| `inbound_invoices`, `inbound_packages`, `inbound_lines` | Számlák, kollik, tételek | |
-| `inbound_receipts` | Átvétel: egy kolli egy cikke, egy `RECEIPT` művelet | |
+| `inbound_invoices`, `inbound_packages`, `inbound_lines` | Számlák, kollik, tételek | A kolli útja `EXPECTED → ARRIVED → DONE`; a `zone_location_id` az átvételi zónája |
+| `inbound_receipts` | Betárolás a kolliból: egy cikk, egy `RECEIPT` művelet a végleges helyen | |
 | `inbound_receipt_lines` | Az átvett darabok elosztása a tételek között | Csak bővíthető |
 | `inbound_unknown_goods` | Ismeretlen áru jelzése | |
 | `outbox_messages` | Kimenő fájlok | A tranzakció írja, külön folyamat küldi |
@@ -121,11 +143,10 @@ erDiagram
     stock_operations |o--o| stock_operations : "visszakönyveli"
     locations ||--o{ stock_movements : ""
     items ||--o{ no_fit_reports : ""
-    locations ||--o{ no_fit_reports : "átvételi és standard hely"
+    locations ||--o{ no_fit_reports : "standard hely"
     items ||--o{ transfer_tasks : ""
     locations ||--o{ transfer_tasks : "forrás, cél"
     no_fit_reports |o--o{ transfer_tasks : "kiváltja"
-    stock_operations |o--o{ transfer_tasks : "kivételes betárolás"
     transfer_tasks |o--o{ count_requests : "eltérés"
     items ||--o{ count_requests : ""
     locations ||--o{ count_requests : ""
@@ -154,6 +175,8 @@ erDiagram
     inbound_notices ||--o{ inbound_packages : ""
     inbound_invoices |o--o{ inbound_packages : ""
     inbound_packages ||--o{ inbound_lines : ""
+    locations |o--o{ inbound_packages : "átvételi zónája"
+    inbound_packages |o--o{ no_fit_reports : "a maradék benne vár"
     items ||--o{ inbound_lines : ""
     inbound_packages ||--o{ inbound_receipts : ""
     stock_operations ||--o| inbound_receipts : "RECEIPT"
@@ -200,6 +223,10 @@ A többi `users` hivatkozás (létrehozó, végrehajtó, lezáró) az áttekinth
 | Egy cikknek egy standard helye, egy helynek egy cikke van | Két egyedi kulcs a `location_assignments` táblán |
 | Összerendelés csak `STORAGE` helyre | Állandó `location_type` az idegen kulcsban |
 | Nincs negatív készlet és túlfoglalás | `ck_stock_quantity`, `ck_stock_reserved` |
+| Átvételi zónában nem áll készlet, és a zónának nincs tulajdonosa | `ck_stock_no_receiving`, `ck_locations_receiving_has_no_owner` |
+| Kipakolásra váró kolli zónája `RECEIVING` típusú; várt kollinak nincs zónája | `fk_inbound_packages_zone_type`, `ck_inbound_packages_arrived` |
+| Kész kolli készre jelentője és ideje kitöltött | `ck_inbound_packages_done` |
+| Nyitott jelzésnek van kollija, ugyanattól a tulajdonostól | `ck_no_fit_reports_package`, `fk_no_fit_reports_package` |
 | `STORAGE` és `NEW_PART` helyen csak `AVAILABLE`, `BLOCKED` helyen soha | `ck_stock_status_by_type` |
 | Egyedi készletkulcs üres HU mellett is | `uq_stock_key` |
 | Hely típusa és tulajdonosa nem változik, amíg készlet vagy összerendelés köti | Idegen kulcs a típussal és a tulajdonossal |
@@ -227,8 +254,8 @@ Ezekre teszt kell, mert hibás kód esetén az adatbázis nem jelez:
 2. `STORAGE` helyen csak az oda rendelt cikk készlete állhat.
 3. A `reserved_quantity` egyenlő a rendelési foglalások és a nyitott zárolási, feloldási feladatok összegével; foglalni csak standard helyen lehet.
 4. A lefoglalt célhelyre (`target_location_id`, `previous_target_location_id`) más nem tárolható be, és más feladat sem használhatja.
-5. A feladat és a jelzés helyei a tulajdonoshoz tartoznak vagy szabadok; a jelzés átvételi helye `RECEIVING`, a zárolás forrása `STORAGE`, `RECEIVING` vagy `NEW_PART`.
-6. A kint lévő áru helyére (`outstanding_location_id`) a feladat lezárásáig csak ugyanaz a cikk vehető át, és a hely típusa nem változhat.
+5. A feladat és a jelzés helyei a tulajdonoshoz tartoznak vagy szabadok; a zárolás forrása `STORAGE` vagy `NEW_PART`.
+6. Kolli csak `ACTIVE` átvételi zónába rakható le, és a zónája új átvételnél mindig kitöltött; az adatbázis az átállás előtti kollik miatt üresen is elfogadja.
 7. A `locations.owner_id` értéke `NULL` lesz, amikor a hely kiürül és nincs összerendelése.
 8. A teljes áthelyezés mennyisége a teljes készlet, és a forráshely mennyisége közben nem változik.
 9. A tárhely, a cikk és a tulajdonos állapotának hatása: `LOCKED`, `COUNTING`, `INACTIVE`, `PHASING_OUT`, `DISCONTINUED`, valamint az inaktiválás feltételei nyitott feladat esetén.
@@ -240,7 +267,7 @@ Ezekre teszt kell, mert hibás kód esetén az adatbázis nem jelez:
 15. A cikkszám nagybetűssé alakítása; az adatbázis a kisbetűs alakot is elfogadja, de azonosnak tekinti.
 
 16. Az elosztás összege egyenlő az átvétel mennyiségével, a tétel mennyiségei pedig az érvényes átvételek elosztásából adódnak.
-17. Egy cikk egy kolliban vagy csak avizált, vagy csak nem avizált tétellel szerepel; készletre csak `ARRIVED` kolliból vehető.
+17. Egy cikk egy kolliban vagy csak avizált, vagy csak nem avizált tétellel szerepel; készletre csak `ARRIVED` kolliból vehető, és a kolli nyitott jelzéssel vagy abból indult áthelyezéssel nem lehet `DONE`.
 18. A tételérték csak `inbound.view_value` joggal kerülhet válaszba.
 19. `NEW_PART` helyen álló készlet nem foglalható rendelésre, és csak standard hely nélküli cikk kerülhet oda.
 20. A visszakönyvelő művelet az átvétel saját műveletét fordítja vissza.
@@ -250,7 +277,7 @@ Ezekre teszt kell, mert hibás kód esetén az adatbázis nem jelez:
 24. Mindig marad aktív admin; `owner_user` más szerepkörrel nem vonható össze; `owner_user` és `purchaser` mellett van tulajdonos.
 25. A `security_version` nő, amikor a jelszó, a szerepkör, a tulajdonos vagy az állapot változik; a `row_version`, amikor az admin módosít. A felhasználónév kisbetűs, ékezet nélküli.
 
-26. `RECEIVING`, `NEW_PART` és `BLOCKED` helyen egyszerre egyetlen cikk állhat, bármelyik ott engedett állapotban (`spec-01`, 4.1). Foglal az a nyitott feladat is, amelynek a hely a forrása, a célja vagy a kint lévő áru helye.
+26. `NEW_PART` és `BLOCKED` helyen egyszerre egyetlen cikk állhat, bármelyik ott engedett állapotban (`spec-01`, 4.1). Foglal az a nyitott feladat is, amelynek a hely a forrása vagy a célja.
 
 Az 1., a 2. és a 26. pont egyeztető lekérdezései; mindegyiknek üres eredményt kell adnia:
 
@@ -273,7 +300,7 @@ WHERE s.location_type = 'STORAGE' AND a.id IS NULL;
 
 SELECT location_id, COUNT(DISTINCT item_id) AS item_count
 FROM stock
-WHERE location_type IN ('RECEIVING', 'NEW_PART', 'BLOCKED') AND quantity > 0
+WHERE location_type IN ('NEW_PART', 'BLOCKED') AND quantity > 0
 GROUP BY location_id
 HAVING item_count > 1;
 ```
@@ -296,9 +323,9 @@ Belépési pont: `App\Domain\Stock\StockServices::create()`; a műveletek a `Sto
 
 - a foglalás és a feloldása kivétellel visszagördül, mert nincs rendelés, amely számon tartaná;
 - a kivezetés és a felbontás csak a készletet, a jelzéseket, a feladatokat, a nyitott avizókat és a standard hely `COUNTING` állapotát vizsgálja;
-- az áthelyezés indítása és a lehetetlen betárolás igazolása nem talál megkezdett szedést.
+- az áthelyezés indítása nem talál megkezdett szedést.
 
-**Átvétel és javítás.** A `receive()` bemenete a kolli, a szkennelt cikkkód, a hely, a darabszám, az állapot és a többlet megerősítése. A tulajdonost a kolliból, az avizált jelleget a tételekből olvassa a szerver. A mozgás hivatkozása `INBOUND_PACKAGE`. A `correctReceipt()` egy tranzakcióban `RECEIPT` +m és `REVERSAL` −n műveletet könyvel; ha a különbség nincs szabadon az átvételi helyen, könyvelés nélkül `RECEIPT_ERROR` leltárkérést ír. Mindkettő a készletművelet tranzakciójában lépteti az átvételt és a tételeket.
+**Betárolás a kolliból és javítása.** A `receive()` bemenete a kolli, a szkennelt cikkkód, a végleges hely, a darabszám, az állapot és a többlet megerősítése. A tulajdonost a kolliból, az avizált jelleget a tételekből olvassa a szerver. A célhely típusa a zárolás után, az összerendelésből és az áru állapotából dől el: ép áru a standard helyre, ennek hiányában `NEW_PART` helyre, sérült és visszatartott áru `BLOCKED` helyre kerül. A mozgás hivatkozása `INBOUND_PACKAGE`. A `correctReceipt()` egy tranzakcióban `RECEIPT` +m és `REVERSAL` −n műveletet könyvel; ha a különbség nincs szabadon a könyvelés helyén, könyvelés nélkül `RECEIPT_ERROR` leltárkérést ír. Mindkettő a készletművelet tranzakciójában lépteti az átvételt és a tételeket.
 
 **Foglalás jogosultsága.** A `stock.reserve` szándékosan nincs a `permissions` táblában, így szerepkörhöz nem rendelhető: készletet csak az automatikus rendelésfeldolgozás foglalhat.
 
@@ -318,13 +345,13 @@ Belépési pont: `UserServices::create()`, a webé `HttpServices::create()`. A v
 
 ## A beérkeztetés műveletei
 
-Belépési pont: `InboundServices::create()`. A `receiving` a raktári dolgozó műveletei (kolli átvétele és visszavonása, ismeretlen áru jelzése, átvétel befejezése), a `notices` a jogosulté (kézi szállítmány, kolli és tétel felvétele, lezárás, visszaadás, visszavonás), az `overview` a lekérdezések. Minden írás `request_id`-t kap, és ugyanúgy ismételhető, mint a készletműveletek.
+Belépési pont: `InboundServices::create()`. A `receiving` a raktári dolgozó műveletei (kolli átvétele és visszavonása, készre jelentése és újranyitása, ismeretlen áru jelzése, átvétel befejezése), a `notices` a jogosulté (kézi szállítmány, kolli és tétel felvétele, lezárás, visszaadás, visszavonás), az `overview` a lekérdezések. Minden írás `request_id`-t kap, és ugyanúgy ismételhető, mint a készletműveletek.
 
-**Zárolás.** A sorrend folytatása: … → cikk → tulajdonos → avizó → kolli → tétel, mindegyik növekvő `id` szerint. Az avizó sora állítja sorba az átvételt, a javítást és a lezárást. Ami a cikkre új tételt vesz fel, előbb a cikket zárolja, ezért a kivezetéssel nem keresztezheti egymást.
+**Zárolás.** A sorrend folytatása: … → cikk → tulajdonos → avizó → kolli → tétel, mindegyik növekvő `id` szerint. Az avizó, majd a kolli sora állítja sorba az átvételt, a betárolást, a kolli készre jelentését és újranyitását, a javítást és a lezárást, ezért kész kollira egyidejű kérés sem könyvelhet. Ami a cikkre új tételt vesz fel, előbb a cikket zárolja, ezért a kivezetéssel nem keresztezheti egymást.
 
 **Mennyiségek.** Az `inbound_lines.received_quantity` a könyvelt darab, a `count_pending_quantity` ebből a leltárra váró tévedés. A többlet vizsgálata, az elosztás, a haladás és a visszajelzés a kettő különbségével számol. A sérült és visszatartott darabból a tévedést a `CountPendingParts` vonja le, a felületen és a visszajelzésben azonosan.
 
-**Egyezés.** Az avizó megjegyzés nélkül csak akkor zárul le, ha nincs nem avizált tétele, minden avizált tétele pontosan, ép áruként érkezett, nincs leltárra váró javítás, és minden kolliból vettek készletre árut. A befejezés és az eltérések listája ugyanazt a feltételt használja (`ReceiptRepository::LINE_DIFFERS`, `PACKAGE_WITHOUT_STOCK`).
+**Egyezés.** Az avizó megjegyzés nélkül csak akkor zárul le, ha nincs nem avizált tétele, minden avizált tétele pontosan, ép áruként érkezett, nincs leltárra váró javítás, és minden kolliból tároltak be árut. Az átvétel csak akkor fejezhető be, ha minden megérkezett kolli `DONE`; a várt kolli hiány. A befejezés és az eltérések listája ugyanazt a feltételt használja (`ReceiptRepository::LINE_DIFFERS`, `PACKAGE_WITHOUT_STOCK`).
 
 **Lekérdezések.** A tulajdonosi szűrő az `Actor`-ból származik. Korlátozott felhasználó a közös szállítmányból és fájlból csak a saját avizóit, tételeit és hibasorait kapja, az elvetés indokát nem. A lezárás megjegyzése (`closing_note`) sem szerepel a válaszában. A `value_amount` és a `value_currency` kulcs `inbound.view_value` jog nélkül hiányzik a válaszból.
 
@@ -333,7 +360,7 @@ Belépési pont: `InboundServices::create()`. A `receiving` a raktári dolgozó 
 - Javításkor csak a javított átvétel elosztása számolódik újra. Ha ugyanarra a cikkre később másik átvétel is készült, a hiány nem feltétlenül az utolsó tételen jelenik meg; kollinként és cikkenként az összeg helyes.
 - Ha az eredeti avizónak több számlája van, a rá hivatkozó kézi avizó visszajelzésében a számlaszám üres.
 - **Megszakadt küldés és csatornacsere:** ha a küldés a feltöltés után, a nyugtázás előtt szakad meg, és közben a tulajdonos csatornáját lecserélik, ugyanaz a visszajelzés az új kiszolgálóra is kimegy, azonos néven és tartalommal.
-- **Kétértelmű kód betároláskor:** az átvétel a kollin belül, a betárolás és a többi készletművelet a tulajdonos teljes cikktörzsében oldja fel a kódot. Ha egy cikk vonalkódja egy másik cikk cikkszáma, az utóbbi átvehető, de a törzsadat javításáig nem tárolható be (`ITEM_AMBIGUOUS`).
+- **Kétértelmű kód:** a kolliból való betárolás a kollin belül, a többi készletművelet a tulajdonos teljes cikktörzsében oldja fel a kódot. Ha egy cikk vonalkódja egy másik cikk cikkszáma, az utóbbi a kolliból betárolható, de a törzsadat javításáig nem jelölhető ki a helye, és a `NEW_PART` helyen maradt darabjai sem tárolhatók be (`ITEM_AMBIGUOUS`).
 
 ## A kimenő fájlok küldése
 

@@ -13,6 +13,7 @@ use App\Domain\Shared\NotFoundException;
 use App\Domain\Shared\RequestExecutor;
 use App\Domain\Shared\RequestId;
 use App\Domain\Shared\ValidationException;
+use App\Domain\Stock\NoFitReportRepository;
 use App\Domain\Stock\StockLocks;
 use App\Domain\Tenant\OwnerRepository;
 use App\Domain\User\Actor;
@@ -41,6 +42,7 @@ final readonly class NoticeService
         private NoticeTransitions $transitions,
         private ReceiptRepository $receipts,
         private UnknownGoodsRepository $unknownGoods,
+        private NoFitReportRepository $noFitReports,
         private StockLocks $stockLocks,
         private ItemRepository $items,
         private OwnerRepository $owners,
@@ -199,7 +201,7 @@ final readonly class NoticeService
             [[$itemId]] = $this->lockItems($seen->ownerId, [new ManualPackage($seen->number, [$itemCode])]);
             $notice = $this->locks->notice($actor, $seen->noticeId);
             $notice->assertStatus(NoticeStatus::Announced, NoticeStatus::Receiving);
-            $this->locks->package($packageId);
+            $this->locks->package($packageId)->assertNotDone();
             if ($this->notices->itemOnPackage($packageId, $itemId)) {
                 throw self::itemOnPackage();
             }
@@ -311,6 +313,7 @@ final readonly class NoticeService
                     );
                 }
                 $this->assertNoUnknownGoods($notice);
+                Package::assertNoOpenNoFit($this->noFitReports->openOnNotice($notice->id));
             },
         );
     }

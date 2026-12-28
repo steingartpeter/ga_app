@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Location;
 
 use App\Core\Repository;
+use PDO;
 
 final class LocationAssignmentRepository extends Repository
 {
@@ -28,6 +29,32 @@ final class LocationAssignmentRepository extends Repository
         );
 
         return $row === null ? null : LocationAssignment::fromRow($row);
+    }
+
+    /** @param list<int> $itemIds @return list<LocationAssignment> */
+    public function findForItems(array $itemIds): array
+    {
+        [$list, $parameters] = self::inList('item', $itemIds);
+
+        return array_map(
+            LocationAssignment::fromRow(...),
+            $this->execute(
+                // Az egyedi kulcs a tulajdonossal kezdődik, ezért a cikkeken át érhető el.
+                "SELECT a.id, a.owner_id, a.item_id, a.location_id FROM items i
+                 JOIN location_assignments a ON a.owner_id = i.owner_id AND a.item_id = i.id
+                 WHERE i.id IN ({$list})",
+                $parameters,
+            )->fetchAll(PDO::FETCH_ASSOC),
+        );
+    }
+
+    /** Zárolás nélkül, csak megjelenítéshez. */
+    public function existsForLocation(int $locationId): bool
+    {
+        return $this->ids(
+            'SELECT id FROM location_assignments WHERE location_id = :location_id',
+            ['location_id' => $locationId],
+        ) !== [];
     }
 
     /** A hívó már zárolta a tárhelyet, ezért az összerendelése nem változhat. */

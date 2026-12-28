@@ -105,12 +105,13 @@ export function createScanner(root) {
      * Szkennelt mező. Az onScan a kódot kapja; ha hibát dob, a mező aktív marad, a szöveg kijelölve. Siker után az onScan
      * aktiválja a következő lépést; enélkül ugyanez a mező várja a következő kódot.
      * @param {{id: string, label: string, onScan: (code: string) => Promise<void>|void,
-     *     onError?: (error: Error) => (object|void)}} options onError: a showError beállításait adhatja vissza: más szöveget
-     *     vagy egy gombot
+     *     onError?: (error: Error) => (object|void), submitLabel?: string}} options onError: a showError beállításait
+     *     adhatja vissza: más szöveget vagy egy gombot; submitLabel: a kézi beírás gombja olyan mezőnél, amelynek a
+     *     beolvasása könyvel
      * @returns {{element: HTMLElement, input: HTMLInputElement, activate: () => void, clear: () => void,
      *     reject: (error: Error) => void}} reject: a kódot egy későbbi művelet utasította el
      */
-    function codeField({ id, label, onScan, onError = () => {} }) {
+    function codeField({ id, label, onScan, onError = () => {}, submitLabel = null }) {
         const input = el('input', {
             id, class: 'scan-input', type: 'text', inputmode: 'none', enterkeyhint: 'go', autocomplete: 'off',
             autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'aria-describedby': `${id}-status ${id}-error`,
@@ -118,7 +119,9 @@ export function createScanner(root) {
         const status = el('p', { class: 'hint', id: `${id}-status`, role: 'status' });
         const error = el('div', { id: `${id}-error`, role: 'alert' });
         const manual = el('button', { type: 'button', class: 'button-secondary', 'aria-pressed': 'false' }, 'Kézi beírás');
-        const element = el('div', { class: 'field scan-field' }, el('label', { for: id }, label), input, error, status, manual);
+        const submitButton = el('button', { type: 'button', class: 'button-main', hidden: true }, submitLabel ?? '');
+        const element = el('div', { class: 'field scan-field' },
+            el('label', { for: id }, label), input, error, status, ...(submitLabel === null ? [] : [submitButton]), manual);
         const field = { input, focus };
         /** Igaz: a mező tartalmát már sikeresen feldolgoztuk, egy újabb Enter nem ismétli meg. */
         let isProcessed = false;
@@ -126,6 +129,7 @@ export function createScanner(root) {
         function focus() {
             input.focus();
             input.select();
+            reveal(input);
         }
         function clearError() {
             clearMessage(error);
@@ -134,8 +138,11 @@ export function createScanner(root) {
         function setManual(isManual) {
             input.inputMode = isManual ? 'text' : 'none';
             manual.setAttribute('aria-pressed', String(isManual));
+            submitButton.hidden = !isManual;
         }
         function activate() {
+            // Az előző lépésnél eldobott kódról szóló jelzés itt már félrevezetne.
+            clearMessage(notice);
             active = field;
             focus();
         }
@@ -161,13 +168,21 @@ export function createScanner(root) {
             input.blur();
             activate();
         });
-        input.addEventListener('keydown', async (event) => {
+        input.addEventListener('keydown', (event) => {
             if (event.key !== 'Enter' || event.isComposing) {
                 return;
             }
             event.preventDefault();
+            if (!event.repeat) {
+                submit();
+            }
+        });
+        submitButton.addEventListener('click', submit);
+
+        async function submit() {
             const code = input.value;
-            if (code === '' || isProcessed || event.repeat) {
+            if (code === '' || isProcessed) {
+                activate();
                 return;
             }
             clearError();
@@ -192,7 +207,7 @@ export function createScanner(root) {
             } else if (active === field) {
                 focus();
             }
-        });
+        }
         return {
             element,
             input,
@@ -206,12 +221,14 @@ export function createScanner(root) {
     }
 
     /**
-     * Darabszámmező: 1 és 99 999 között. Az Enter nem könyvel, és a mezőbe olvasott vonalkód nem lesz darabszám.
-     * @param {{id: string, label: string}} options
+     * Darabszámmező: legfeljebb 99 999. Az Enter nem könyvel, és a mezőbe olvasott vonalkód nem lesz darabszám.
+     * @param {{id: string, label: string, min?: number, onEnter?: () => void}} options onEnter: továbblépés, ha a
+     *     képernyőnek van következő lépése; könyvelést nem indíthat
      * @returns {{element: HTMLElement, input: HTMLInputElement, activate: () => void, clear: () => void,
-     *     read: () => number|null}} read: a darabszám, vagy null, ha hibás; ilyenkor a hiba a mezőnél látszik
+     *     read: () => number|null, reject: (text: string) => void}} read: a darabszám, vagy null, ha hibás; ilyenkor a hiba
+     *     a mezőnél látszik; reject: a darabszámot a képernyő vagy egy későbbi művelet utasította el
      */
-    function quantityField({ id, label }) {
+    function quantityField({ id, label, min = 1, onEnter = null }) {
         const input = el('input', {
             id, class: 'scan-input', type: 'text', inputmode: 'numeric', enterkeyhint: 'done', autocomplete: 'off',
             'aria-describedby': `${id}-error`,
@@ -228,15 +245,20 @@ export function createScanner(root) {
             }
         }
         function read() {
-            const text = findError(input.value, lastCode);
-            show(text);
+            const text = findError(input.value, lastCode, min);
             if (text !== '') {
-                signalError();
-                input.focus();
-                input.select();
+                reject(text);
                 return null;
             }
+            show('');
             return Number(input.value);
+        }
+        function reject(text) {
+            show(text);
+            signalError();
+            input.focus();
+            input.select();
+            reveal(input);
         }
 
         // Olvasás közben a mező nem ürülhet ki, különben a kód utolsó számjegyei darabszámnak látszanának.
@@ -244,7 +266,11 @@ export function createScanner(root) {
         input.addEventListener('keydown', (event) => {
             if (event.key === 'Enter') {
                 event.preventDefault();
-                read();
+                if (onEnter === null || event.repeat) {
+                    read();
+                } else {
+                    onEnter();
+                }
             }
         });
         // Amíg a darabszám a soros, egy eltévedt szkennelés nem kerülhet az előző kód mezőjébe.
@@ -253,10 +279,13 @@ export function createScanner(root) {
             element,
             input,
             read,
+            reject,
             activate() {
+                clearMessage(notice);
                 active = null;
                 input.focus();
                 input.select();
+                reveal(input);
             },
             clear() {
                 input.value = '';
@@ -273,14 +302,23 @@ export function createScanner(root) {
     return { codeField, quantityField, run, deactivate };
 }
 
-function findError(text, lastCode) {
+/**
+ * Az új lépés a képernyő tetejétől látszik, a teendővel együtt; ha a mező így sem fér ki, például hosszú hibaüzenet után,
+ * a lap csak annyit gördül, hogy a mező látható legyen.
+ */
+export function reveal(input) {
+    scrollTo(0, 0);
+    input.scrollIntoView({ block: 'nearest' });
+}
+
+function findError(text, lastCode, min) {
     if (text === '') {
         return 'Adja meg a darabszámot.';
     }
     if (text.length > MAX_DIGITS || text === lastCode || /[^\d\s.,+-]/.test(text)) {
         return LOOKS_LIKE_CODE;
     }
-    return /^[1-9]\d*$/.test(text) ? '' : 'A darabszám 1 és 99 999 közötti egész szám legyen.';
+    return /^(0|[1-9]\d*)$/.test(text) && Number(text) >= min ? '' : `A darabszám ${min} és 99 999 közötti egész szám legyen.`;
 }
 
 let audio = null;

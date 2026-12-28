@@ -69,7 +69,7 @@ return static function (Suite $suite): void {
             }
             $checked++;
         }
-        Assert::same(17, $checked, 'Állapotváltoztató végpontok száma');
+        Assert::same(31, $checked, 'Állapotváltoztató végpontok száma');
         Browser::error($web->browser()->post('/api/login'), 403, 'CSRF_INVALID');
         $w->assertUnchanged($before, 'A CSRF-hibás kérés változást hagyott');
         Assert::same($files, array_map(file_get_contents(...), $web->sessionFiles()), 'A hibás kérés meghosszabbította a munkamenetet');

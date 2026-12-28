@@ -2,7 +2,7 @@ import { confirmAction } from '../core/dialog.js';
 import { calendarDay, el, leave } from '../core/dom.js';
 import { createScanner, ScanRejected } from './scan.js';
 import {
-    backLink, book, button, canAuthorize, clearSaid, facts, isOpen, noticeStatus, recordId, say, sayError, setTitle, startScreen,
+    backLink, book, button, canAuthorize, clearSaid, facts, isOpen, lineProgress, noticeStatus, recordId, say, sayError, setTitle, startScreen,
     TELL_AUTHORIZED,
 } from './screen.js';
 
@@ -14,14 +14,45 @@ const { content, refresh } = startScreen({
         shipment = data;
         render();
         if (!wasOpen && hasOpen()) {
-            packageField.activate();
+            nextStep();
         }
     },
 });
 const scanner = createScanner(content);
 const openNotices = () => shipment.notices.filter(({ status }) => isOpen(status));
 const hasOpen = () => openNotices().length > 0;
-const arrived = () => shipment.packages.filter(({ status }) => status === 'ARRIVED');
+const arrived = () => shipment.packages.filter(({ status }) => status !== 'EXPECTED');
+
+/* Átvételi zóna: a következő kollikra is érvényes, amíg a képernyő nyitva van; egy másik szállítmánynál újra be kell olvasni. */
+let zone = null;
+
+const zoneField = scanner.codeField({
+    id: 'zone',
+    label: 'Átvételi zóna: ide kerülnek a kollik',
+    onScan(code) {
+        clearSaid();
+        zone = code;
+        nextStep();
+    },
+});
+const zoneCard = el('div', { class: 'chosen' });
+
+function nextStep() {
+    renderSteps();
+    (zone === null ? zoneField : packageField).activate();
+}
+
+function renderSteps() {
+    zoneField.element.hidden = !hasOpen() || zone !== null;
+    zoneCard.hidden = !hasOpen() || zone === null;
+    packageField.element.hidden = !hasOpen() || zone === null;
+    zoneCard.replaceChildren(el('p', {}, 'Átvételi zóna', el('strong', {}, zone ?? '')), button('Másik zóna', () => {
+        clearSaid();
+        zone = null;
+        zoneField.clear();
+        nextStep();
+    }));
+}
 
 /* Kollik beolvasása */
 const packageField = scanner.codeField({
@@ -29,18 +60,25 @@ const packageField = scanner.codeField({
     label: 'Kolli beolvasása',
     async onScan(code) {
         clearSaid();
+        const place = zone;
         try {
-            const { data, prefix } = await book(`/api/shipments/${recordId}/arrivals`, { package_number: code }, `${code} (${shipment.shipment_number})`);
+            const { prefix } = await book(`/api/shipments/${recordId}/arrivals`, { package_number: code, zone: place }, `${code} (${shipment.shipment_number}), zóna: ${place}`);
             const isFresh = await refresh();
-            const id = data?.package_ids[0] ?? shipment.packages.find((each) => each.package_number === code)?.id;
-            say(`${prefix}A ${code} kolli átvéve${isFresh ? ` (${arrived().length} / ${shipment.packages.length})` : ''}.`, {
-                kind: 'success', action: id === undefined ? null : openPackage(id, 'Készletre vétel'),
-            });
+            packageField.clear();
+            say(`${prefix}A ${code} kolli lerakva: ${place}${isFresh ? ` (${arrived().length} / ${shipment.packages.length})` : ''}.`, { kind: 'success' });
         } catch (error) {
             await refresh();
+            if (error.code?.startsWith('LOCATION_') && hasOpen()) {
+                zone = null;
+                nextStep();
+                zoneField.input.value = place;
+                zoneField.reject(error);
+                return;
+            }
             if (error.code !== 'PACKAGE_ALREADY_ARRIVED') {
                 throw error;
             }
+            packageField.clear();
             say(`A ${code} kollit már átvették.`, { action: openPackage(error.details.package_id, 'Kolli megnyitása') });
         }
     },
@@ -59,7 +97,9 @@ const addButton = button('Kolli felvétele', () => showAddition(''));
 const list = el('ul', { class: 'menu-cards' });
 const finishLink = el('a', { class: 'button button-main', href: `/m/shipments/${recordId}/finish` }, 'Átvétel befejezése');
 const overview = el('section', { class: 'screen' },
-    backLink('/m/receiving', 'Szállítmányok'), closedNote, packageField.element, finishLink, summary,
+    el('nav', { class: 'step-links', 'aria-label': 'Továbblépés' },
+        backLink('/m/receiving', 'Szállítmányok'), el('a', { class: 'touch-link', href: '/m/unpack' }, 'Kipakolás ›')),
+    closedNote, zoneField.element, zoneCard, packageField.element, finishLink, summary,
     el('h2', {}, 'Kollik'), list, addButton);
 
 function render() {
@@ -72,7 +112,7 @@ function render() {
         ...shipment.notices.map((notice) => [notice.owner_name, noticeStatus(notice.status)]),
     ]));
     closedNote.hidden = hasOpen();
-    packageField.element.hidden = !hasOpen();
+    renderSteps();
     addButton.hidden = !canAuthorize || !hasOpen();
     // Átvett kolli nélkül nincs mit befejezni.
     finishLink.hidden = !shipment.notices.some(({ status }) => status === 'RECEIVING');
@@ -87,21 +127,16 @@ function render() {
 }
 
 function row(each) {
-    const isArrived = each.status === 'ARRIVED';
-    const left = each.line_count - each.received_line_count;
-    let progress = 'Várt, még nem olvasták be.';
-    if (isArrived && each.line_count === 0) {
-        progress = 'Átvéve, nincs felvett tétele.';
-    } else if (isArrived) {
-        progress = `Átvéve. ${each.line_count} sorból ${each.received_line_count} készletre véve${left > 0 ? `, ${left} hátravan` : ''}.`;
-    }
+    const isArrived = each.status !== 'EXPECTED';
+    const state = each.status === 'DONE' ? 'Kész' : `Átvett${each.zone === null ? '' : `, zóna: ${each.zone}`}`;
+    const progress = isArrived ? `${state}. ${lineProgress(each)}` : 'Várt, még nem olvasták be.';
     const content = [
         el('strong', {}, each.package_number),
         el('span', {}, progress),
         ...(shipment.notices.length > 1 ? [el('span', { class: 'card-owner' }, each.owner_name)] : []),
     ];
     const notice = shipment.notices.find(({ id }) => id === each.notice_id);
-    const canUndo = isArrived && !each.has_receipts && notice?.status === 'RECEIVING';
+    const canUndo = each.status === 'ARRIVED' && !each.has_receipts && !each.has_open_no_fit && notice?.status === 'RECEIVING';
     return el('li', {},
         isArrived
             ? el('a', { class: 'menu-card', href: `/m/packages/${each.id}` }, ...content)
@@ -169,7 +204,7 @@ const addition = el('section', { class: 'screen', hidden: true },
     button('Mégse', () => {
         clearSaid();
         showOverview();
-        packageField.activate();
+        nextStep();
     }),
     el('div', { class: 'action-bar' }, button('Kolli felvétele', addPackage, 'button-main')));
 content.append(overview, addition);
@@ -240,7 +275,7 @@ async function addPackage() {
             }, `${number} (${shipment.shipment_number})`);
             await refresh();
             showOverview();
-            packageField.activate();
+            nextStep();
             say(`${prefix}A ${number} kolli felkerült a szállítmányra, tulajdonosa: ${owner}. Olvassa be az átvételéhez.`, { kind: 'success' });
         });
     } catch (error) {

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Domain\Stock;
 
 use App\Core\RetryTransaction;
-use App\Domain\Item\Item;
 use App\Domain\Item\ItemRepository;
 use App\Domain\Item\ItemStatus;
 use App\Domain\Location\Location;
@@ -41,8 +40,6 @@ use PDOException;
  */
 final readonly class StockMovementService
 {
-    private const string REASON_NO_FIT = 'NO_FIT';
-    private const string REASON_TRANSFER_CANCELLED = 'TRANSFER_CANCELLED';
     private const string REASON_RECEIPT_ERROR = 'RECEIPT_ERROR';
 
     public function __construct(
@@ -64,17 +61,19 @@ final readonly class StockMovementService
         private OrderGateway $orders,
         private InboundGateway $inbound,
         private PackageItemFinder $packageItems,
+        private ScannedCodes $codes,
     ) {
     }
 
     // ---------------------------------------------------------------- Átvétel és betárolás
 
     /**
-     * Egy cikk készletre vétele a kolliból RECEIVING helyre. A tulajdonost a kolli, az eredetet (avizált vagy sem) a
-     * tételei adják; a kérésből egyik sem jöhet.
+     * Betárolás a kolliból: a készlet közvetlenül a végleges helyen jön létre (spec-01, 3.2). A tulajdonost a kolli, az
+     * eredetet (avizált vagy sem) a tételei adják; a kérésből egyik sem jöhet.
      *
-     * Kivezetett cikk, valamint kifutó cikk avizó nélkül AVAILABLE helyett ON_HOLD állapotot kap;
-     * a könyvelt állapot az eredményben olvasható.
+     * A célhely típusa a zárolás után dől el: ép áru a cikk standard helyére, ennek hiányában NEW_PART helyre, a sérült és
+     * a visszatartott BLOCKED helyre kerül. A visszatartandó áru AVAILABLE helyett ON_HOLD állapotot kap; a könyvelt
+     * állapot az eredményben olvasható.
      *
      * @param bool $surplusConfirmed a dolgozó megerősítette, hogy a vártnál több áru érkezett
      */
@@ -83,14 +82,14 @@ final readonly class StockMovementService
         RequestId $requestId,
         int $packageId,
         string $itemCode,
-        string $receivingBarcode,
+        string $targetBarcode,
         int $quantity,
         StockStatus $status = StockStatus::Available,
         bool $surplusConfirmed = false,
     ): OperationResult {
         $actor->requireAny(Permission::ReceiptConfirm);
         $itemCode = Input::text($itemCode, 'Cikk');
-        $receivingBarcode = Input::text($receivingBarcode, 'Átvételi hely');
+        $targetBarcode = Input::text($targetBarcode, 'Célhely');
         Input::assertQuantity($quantity);
         if ($status === StockStatus::OnHold) {
             throw new ValidationException(
@@ -98,36 +97,38 @@ final readonly class StockMovementService
                 'Átvételkor az áru ép vagy sérült lehet; a visszatartást a rendszer állapítja meg.',
             );
         }
-        $payload = [$packageId, $itemCode, $receivingBarcode, $quantity, $status->value, $surplusConfirmed];
+        $payload = [$packageId, $itemCode, $targetBarcode, $quantity, $status->value, $surplusConfirmed];
 
         return $this->execute($actor, $requestId, 'receive', $payload, function (int $request) use (
             $actor,
             $packageId,
             $itemCode,
-            $receivingBarcode,
+            $targetBarcode,
             $quantity,
             $status,
             $surplusConfirmed,
         ): OperationResult {
-            $ownerId = $this->inbound->packageOwner($packageId);
-            if ($ownerId === null || !$actor->canSeeOwner($ownerId)) {
-                throw new NotFoundException(ErrorCode::PackageNotFound, 'A kolli nem található.');
-            }
+            $ownerId = $this->packageOwner($actor, $packageId);
             $itemId = $this->packageItems->itemId($ownerId, $packageId, $itemCode);
-            $seen = $this->locationByBarcode($actor, $receivingBarcode);
+            $seen = $this->codes->location($actor, $targetBarcode);
+            $advised = $this->inbound->isAdvised($packageId, $itemId);
 
             $location = $this->locks->locations([$seen->id])[$seen->id];
             $this->locks->stock($ownerId, [$itemId], [$location->id]);
             $context = $this->locks->items($ownerId, [$itemId])[$itemId];
             $this->assertOwnerActive($ownerId);
-            $this->rules->assertUnassignedTarget($location, LocationType::Receiving, $context->item);
-            $advised = $this->inbound->lockForReceipt($packageId, $itemId, $quantity, $surplusConfirmed);
-
-            $unexpected = $context->item->status === ItemStatus::Discontinued
-                || ($context->item->status === ItemStatus::PhasingOut && !$advised);
-            if ($unexpected && $status === StockStatus::Available) {
+            if ($status === StockStatus::Available && StockRules::isOnHold($context->item, $advised === true)) {
                 $status = StockStatus::OnHold;
             }
+            // Az avizó zárolása előtt, mert a hely nyitott feladatait is zárolja.
+            if ($advised !== null) {
+                $this->rules->assertReceiptTarget($context, $location, $status);
+            }
+            $this->inbound->lockForReceipt($packageId, $itemId, $quantity, $surplusConfirmed);
+            if ($advised === null) {
+                throw new RetryTransaction('A cikket időközben vették fel a kollira.');
+            }
+
             $operationId = $this->ledger->receive(
                 new Booking($request, $actor, MovementType::Receipt, $quantity, new MovementNote(
                     self::packageReference($packageId),
@@ -152,8 +153,9 @@ final readonly class StockMovementService
 
     /**
      * Téves átvétel javítása kisebb mennyiségre (spec-02, 3.7): RECEIPT a valós, majd REVERSAL a teljes eredeti
-     * mennyiséggel. Ez a sorrend a részben már betárolt átvételnél is elvégezhető, mert a helyen csak a különbségnek
-     * kell meglennie. Ha az sincs ott, könyvelés nélkül leltárkérés készül arra a helyre, ahová az áru került.
+     * mennyiséggel. Ez a sorrend a részben már elvitt vagy foglalt árunál is elvégezhető, mert a helyen csak a
+     * különbségnek kell szabadon meglennie. Ha az sincs ott, könyvelés nélkül leltárkérés készül arra a helyre, ahová
+     * az áru került.
      *
      * @param string|null $countBarcode a leltározandó hely; NULL esetén a cikk standard helye
      */
@@ -186,7 +188,7 @@ final readonly class StockMovementService
             }
             [$ownerId, $itemId] = [$seen->ownerId, $seen->itemId];
             $standardId = $this->assignments->findForItem($ownerId, $itemId)?->locationId;
-            $countId = $countBarcode === null ? null : $this->locationByBarcode($actor, $countBarcode)->id;
+            $countId = $countBarcode === null ? null : $this->codes->location($actor, $countBarcode)->id;
             // Standard helyen csak ép áru állhat, ezért a sérült vagy visszatartott áru helyét meg kell adni.
             if ($countId === null && $seen->status === StockStatus::Available) {
                 $countId = $standardId;
@@ -267,9 +269,8 @@ final readonly class StockMovementService
     }
 
     /**
-     * Betárolás igazolása, részmennyiségre is. A cikk csak a standard helyére kerülhet; ha még nincs
-     * ilyen, RECEIVING helyről NEW_PART helyre megy, összerendelés nélkül. A kijelölés után a más
-     * NEW_PART helyen maradt áru is ezzel jut a standard helyre.
+     * Új cikk maradékának betárolása NEW_PART helyről a már kijelölt standard helyre, részmennyiségre is (spec-01, 3.2).
+     * Összerendelést nem hoz létre: azt az assignStandardLocation() végzi.
      */
     public function putAway(
         Actor $actor,
@@ -293,14 +294,9 @@ final readonly class StockMovementService
             $quantity,
             $targetBarcode,
         ): OperationResult {
-            [$seen, $ownerId] = $this->scannedSource(
-                $actor,
-                $sourceBarcode,
-                LocationType::Receiving,
-                LocationType::NewPart,
-            );
-            $itemId = $this->itemIdByCode($ownerId, $itemCode);
-            $seenTarget = $this->locationByBarcode($actor, $targetBarcode);
+            [$seen, $ownerId] = $this->codes->source($actor, $sourceBarcode, LocationType::NewPart);
+            $itemId = $this->codes->itemId($ownerId, $itemCode);
+            $seenTarget = $this->codes->location($actor, $targetBarcode);
 
             $locked = $this->locks->locations([$seen->id, $seenTarget->id]);
             $source = self::unchangedOwner($locked[$seen->id], $ownerId);
@@ -308,18 +304,8 @@ final readonly class StockMovementService
             $this->locks->stock($ownerId, [$itemId], array_keys($locked));
             $context = $this->locks->items($ownerId, [$itemId])[$itemId];
 
-            $this->rules->assertMovable($context);
-            $this->rules->assertSource($source);
-            if ($context->item->status === ItemStatus::Discontinued) {
-                throw self::itemStatusNotAllowed($context, 'nem tárolható be');
-            }
-            if ($context->assignment === null && $source->type === LocationType::NewPart) {
-                throw new ConflictException(
-                    ErrorCode::ItemHasNoLocation,
-                    'A cikknek még nincs standard tárhelye, előbb a trouble shooternek kell kijelölnie.',
-                );
-            }
-            $this->assertPutawayTarget($context, $target);
+            $this->rules->assertPutawaySource($context, $source);
+            $this->rules->assertPutawayTarget($context, $target);
             $from = $this->rules->assertFreeQuantity(
                 $this->stock->lockByKey($ownerId, $itemId, $source->id, StockStatus::Available),
                 $quantity,
@@ -361,9 +347,9 @@ final readonly class StockMovementService
             $itemCode,
             $targetBarcode,
         ): OperationResult {
-            [$seen, $ownerId] = $this->scannedSource($actor, $newPartBarcode, LocationType::NewPart);
-            $itemId = $this->itemIdByCode($ownerId, $itemCode);
-            $seenTarget = $this->locationByBarcode($actor, $targetBarcode);
+            [$seen, $ownerId] = $this->codes->source($actor, $newPartBarcode, LocationType::NewPart);
+            $itemId = $this->codes->itemId($ownerId, $itemCode);
+            $seenTarget = $this->codes->location($actor, $targetBarcode);
 
             $locked = $this->locks->locations([$seen->id, $seenTarget->id]);
             $target = $locked[$seenTarget->id];
@@ -380,11 +366,11 @@ final readonly class StockMovementService
                 );
             }
             $source = self::unchangedOwner($locked[$seen->id], $ownerId);
-            $this->rules->assertMovable($context);
-            $this->rules->assertSource($source);
-            if ($context->item->status === ItemStatus::Discontinued) {
-                throw self::itemStatusNotAllowed($context, 'standard tárhely nem jelölhető ki');
-            }
+            $row = $this->rules->assertStockedItem(
+                $this->stock->lockByKey($ownerId, $itemId, $source->id, StockStatus::Available),
+                $source,
+            );
+            $this->rules->assertAssignmentSource($context, $source);
             if ($context->item->dimensions === null) {
                 throw new ConflictException(
                     ErrorCode::ItemHasNoDimensions,
@@ -392,17 +378,7 @@ final readonly class StockMovementService
                 );
             }
             $this->rules->assertFreeStorage($target, $ownerId);
-            $row = $this->rules->assertFreeQuantity(
-                $this->stock->lockByKey($ownerId, $itemId, $source->id, StockStatus::Available),
-                1,
-                $source,
-            );
-            if ($row->reservedQuantity > 0) {
-                throw self::openTaskOnLocation($source, array_keys(array_filter(
-                    $context->openTasks,
-                    static fn (TransferTask $task): bool => $task->sourceLocationId === $source->id,
-                )));
-            }
+            $row = $this->rules->assertUnreservedStock($context, $row, $source);
 
             $this->locations->claim($target->id, $ownerId);
             $assignmentId = $this->assignments->add($ownerId, $itemId, $target->id, $actor->userId);
@@ -428,43 +404,42 @@ final readonly class StockMovementService
 
     // ---------------------------------------------------------------- „Nem fér el” jelzés
 
-    /** A dolgozó jelzése, könyvelés nélkül. A lezárásáig a cikk minden további mozgása szünetel. */
+    /**
+     * A dolgozó jelzése a kolliban maradt árura, könyvelés nélkül. A lezárásáig a cikk minden további mozgása szünetel.
+     *
+     * @param int $quantity a kolliban maradó darabszám, a helyválasztáshoz; készlethatása nincs
+     */
     public function reportNoFit(
         Actor $actor,
         RequestId $requestId,
-        string $receivingBarcode,
+        int $packageId,
         string $itemCode,
         int $quantity,
     ): OperationResult {
         $actor->requireAny(Permission::PutawayReport);
-        $receivingBarcode = Input::text($receivingBarcode, 'Átvételi hely');
         $itemCode = Input::text($itemCode, 'Cikk');
         Input::assertQuantity($quantity);
-        $payload = [$receivingBarcode, $itemCode, $quantity];
+        $payload = [$packageId, $itemCode, $quantity];
 
         return $this->execute($actor, $requestId, 'report_no_fit', $payload, function () use (
             $actor,
-            $receivingBarcode,
+            $packageId,
             $itemCode,
             $quantity,
         ): OperationResult {
-            [$seen, $ownerId] = $this->scannedSource($actor, $receivingBarcode, LocationType::Receiving);
-            $itemId = $this->itemIdByCode($ownerId, $itemCode);
+            $ownerId = $this->packageOwner($actor, $packageId);
+            $itemId = $this->packageItems->itemId($ownerId, $packageId, $itemCode);
+            $advised = $this->inbound->isAdvised($packageId, $itemId)
+                ?? throw PackageItemFinder::notOnNotice(['known_item' => true]);
             $standardId = $this->assignedLocationId($ownerId, $itemId);
 
-            $locked = $this->locks->locations([$seen->id, $standardId]);
-            $source = self::unchangedOwner($locked[$seen->id], $ownerId);
-            $this->locks->stock($ownerId, [$itemId], [$source->id]);
+            $this->locks->locations([$standardId]);
             $context = $this->locks->items($ownerId, [$itemId])[$itemId];
-
             self::assertAssignmentUnchanged($context, $standardId);
-            $this->rules->assertMovable($context);
-            $this->rules->assertFreeQuantity(
-                $this->stock->lockByKey($ownerId, $itemId, $source->id, StockStatus::Available),
-                $quantity,
-                $source,
-            );
-            $reportId = $this->reports->add($ownerId, $itemId, $source->id, $standardId, $quantity, $actor->userId);
+            $this->rules->assertReportable($context, $advised);
+            $this->inbound->lockForNoFit($packageId, $itemId);
+
+            $reportId = $this->reports->add($ownerId, $itemId, $packageId, $standardId, $quantity, $actor->userId);
 
             return new OperationResult($ownerId, $itemId, $quantity, $standardId, reportId: $reportId);
         });
@@ -481,7 +456,7 @@ final readonly class StockMovementService
             $reportId,
         ): OperationResult {
             $seen = $this->visibleReport($actor, $reportId);
-            $this->locks->locations([$seen->receivingLocationId, $seen->standardLocationId]);
+            $this->locks->locations([$seen->standardLocationId]);
             $this->lockOpenReport($seen);
 
             $this->reports->close($reportId, NoFitReportStatus::Cancelled, $actor->userId);
@@ -501,8 +476,9 @@ final readonly class StockMovementService
     }
 
     /**
-     * Trouble shooter: a fizikailag lehetetlen betárolás igazolása és a teljes készlet áthelyezésének
-     * indítása egyetlen tranzakcióban.
+     * Trouble shooter: a jelzés rendezése nagyobb hellyel, készletmozgás nélkül (spec-01, 3.3). A standard hely teljes
+     * készletének áthelyezése indul el; üres standard helynél nincs mit átvinni, ezért az összerendelés azonnal átkerül. A
+     * maradék a kolliban vár, és az új helyre tárolható be.
      */
     public function resolveNoFit(
         Actor $actor,
@@ -514,80 +490,49 @@ final readonly class StockMovementService
         $actor->requireAny(Permission::TransferStart);
         $targetBarcode = Input::text($targetBarcode, 'Célhely');
 
-        return $this->execute($actor, $requestId, 'resolve_no_fit', [$reportId, $targetBarcode], function (
-            int $request,
-        ) use (
+        return $this->execute($actor, $requestId, 'resolve_no_fit', [$reportId, $targetBarcode], function () use (
             $actor,
+            $requestId,
             $reportId,
             $targetBarcode,
         ): OperationResult {
             $seen = $this->visibleReport($actor, $reportId);
-            $seenTarget = $this->locationByBarcode($actor, $targetBarcode);
-            $ownerId = $seen->ownerId;
-            $itemId = $seen->itemId;
+            $seenTarget = $this->codes->location($actor, $targetBarcode);
+            [$ownerId, $itemId] = [$seen->ownerId, $seen->itemId];
 
-            $locked = $this->locks->locations([
-                $seen->receivingLocationId,
-                $seen->standardLocationId,
-                $seenTarget->id,
-            ]);
-            $receiving = $locked[$seen->receivingLocationId];
+            $locked = $this->locks->locations([$seen->standardLocationId, $seenTarget->id]);
             $standard = $locked[$seen->standardLocationId];
             $target = $locked[$seenTarget->id];
-            $this->locks->stock($ownerId, [$itemId], [$receiving->id, $standard->id]);
+            $this->locks->stock($ownerId, [$itemId], [$standard->id]);
             $context = $this->lockOpenReport($seen);
-            $report = $context->openReport ?? throw new LogicException('A nyitott jelzés hiányzik.');
-
-            if ($context->assignment?->locationId !== $standard->id) {
+            $assignment = $context->assignment;
+            if ($assignment?->locationId !== $standard->id) {
                 throw new LogicException("A(z) {$reportId} jelzés standard helye nem a cikk helye.");
             }
-            $this->rules->assertSource($receiving);
-            $this->rules->assertTarget($standard, LocationType::Storage, $ownerId);
-            $this->assertTransferCanStart($context, $standard);
+            $this->rules->assertTransferCanStart($context, $standard, $this->picking);
             $this->rules->assertFreeStorage($target, $ownerId);
 
-            $from = $this->rules->assertFreeQuantity(
-                $this->stock->lockByKey($ownerId, $itemId, $receiving->id, StockStatus::Available),
-                $report->quantity,
-                $receiving,
-            );
-            $putawayId = $this->ledger->move(
-                new Booking($request, $actor, MovementType::Putaway, $report->quantity, new MovementNote(
-                    new Reference('NO_FIT_REPORT', $report->id),
-                    self::REASON_NO_FIT,
-                )),
-                $from,
-                $standard,
-                StockStatus::Available,
-            );
-            $this->reports->close($report->id, NoFitReportStatus::Resolved, $actor->userId);
+            $this->reports->close($reportId, NoFitReportStatus::Resolved, $actor->userId);
+            $row = $this->stock->lockByKey($ownerId, $itemId, $standard->id, StockStatus::Available);
+            if ($row !== null && $row->quantity > 0) {
+                return $this->startFullTransfer($actor, $row, $target, $reportId);
+            }
 
-            $complete = $this->stock->lockByKey($ownerId, $itemId, $standard->id, StockStatus::Available)
-                ?? throw new LogicException('A betárolt készletsor hiányzik.');
-            $taskId = $this->tasks->add(
-                TaskType::Full,
+            $this->locations->claim($target->id, $ownerId);
+            $this->assignments->move($assignment->id, $target->id);
+            $this->ledger->tidyLocation($ownerId, $itemId, $standard->id);
+            $this->audit->record(
+                $actor,
                 $ownerId,
-                $itemId,
-                $standard->id,
-                $target->id,
-                StockStatus::Available,
-                StockStatus::Available,
-                $complete->quantity,
-                $actor->userId,
-                $report,
-                $putawayId,
+                'assignment.move',
+                'location_assignment',
+                $assignment->id,
+                $requestId,
+                ['item_id' => $itemId, 'location_id' => $standard->id],
+                ['item_id' => $itemId, 'location_id' => $target->id, 'no_fit_report_id' => $reportId],
             );
 
-            return new OperationResult(
-                $ownerId,
-                $itemId,
-                $complete->quantity,
-                $target->id,
-                $putawayId,
-                $taskId,
-                TaskStatus::Pending,
-                $report->id,
-            );
+            return new OperationResult($ownerId, $itemId, 0, $target->id, reportId: $reportId);
         });
     }
 
@@ -610,7 +555,7 @@ final readonly class StockMovementService
         ): OperationResult {
             $ownerId = $this->assertItemVisible($actor, $itemId);
             $sourceId = $this->assignedLocationId($ownerId, $itemId);
-            $seenTarget = $this->locationByBarcode($actor, $targetBarcode);
+            $seenTarget = $this->codes->location($actor, $targetBarcode);
 
             $locked = $this->locks->locations([$sourceId, $seenTarget->id]);
             $source = $locked[$sourceId];
@@ -620,58 +565,50 @@ final readonly class StockMovementService
 
             self::assertAssignmentUnchanged($context, $sourceId);
             $this->rules->assertMovable($context);
-            $this->rules->assertSource($source, lockedAllowed: true);
-            $this->assertTransferCanStart($context, $source);
+            $this->rules->assertTransferCanStart($context, $source, $this->picking);
             $this->rules->assertFreeStorage($target, $ownerId);
             $row = $this->stock->lockByKey($ownerId, $itemId, $sourceId, StockStatus::Available);
             if ($row === null || $row->quantity === 0) {
                 throw StockRules::insufficient($source, 0, 1);
             }
 
-            $taskId = $this->tasks->add(
-                TaskType::Full,
-                $ownerId,
-                $itemId,
-                $sourceId,
-                $target->id,
-                StockStatus::Available,
-                StockStatus::Available,
-                $row->quantity,
-                $actor->userId,
-            );
-
-            return new OperationResult(
-                $ownerId,
-                $itemId,
-                $row->quantity,
-                $target->id,
-                taskId: $taskId,
-                taskStatus: TaskStatus::Pending,
-            );
+            return $this->startFullTransfer($actor, $row, $target);
         });
     }
 
-    /** A dolgozó felveszi a feladatot a forráshely szkennelésével; megkezdett feladatot másik dolgozó átvehet. */
+    /**
+     * A dolgozó felveszi a feladatot a forráshely szkennelésével.
+     *
+     * @param bool $takeOver kifejezett megerősítés: más megkezdett feladata csak ezzel vehető át
+     */
     public function pickUpTransfer(
         Actor $actor,
         RequestId $requestId,
         int $taskId,
         string $sourceBarcode,
+        bool $takeOver = false,
     ): OperationResult {
         $actor->requireAny(Permission::TransferConfirm);
         $sourceBarcode = Input::text($sourceBarcode, 'Forráshely');
+        $payload = [$taskId, $sourceBarcode, $takeOver];
 
-        return $this->execute($actor, $requestId, 'pick_up_transfer', [$taskId, $sourceBarcode], function () use (
+        return $this->execute($actor, $requestId, 'pick_up_transfer', $payload, function () use (
             $actor,
             $requestId,
             $taskId,
             $sourceBarcode,
+            $takeOver,
         ): OperationResult {
             [$task, $locked] = $this->lockOpenTask($actor, $taskId, [TaskType::Full]);
             $this->rules->assertScanned($locked[$task->sourceLocationId], $sourceBarcode);
 
+            $isTaken = self::isTaken($task, $actor);
+            if ($isTaken && !$takeOver) {
+                throw $this->taskTaken($task);
+            }
+
             $this->tasks->pickUp($taskId, $actor->userId);
-            if ($task->executorId !== null && $task->executorId !== $actor->userId) {
+            if ($isTaken) {
                 $this->audit->record(
                     $actor,
                     $task->ownerId,
@@ -707,7 +644,7 @@ final readonly class StockMovementService
             $taskId,
             $newTargetBarcode,
         ): OperationResult {
-            $newTargetId = $this->locationByBarcode($actor, $newTargetBarcode)->id;
+            $newTargetId = $this->codes->location($actor, $newTargetBarcode)->id;
             [$task, $locked] = $this->lockOpenTask($actor, $taskId, [TaskType::Full], [$newTargetId]);
             $this->assertPreviousTargetConfirmed($task, $locked);
             $this->rules->assertFreeStorage($locked[$newTargetId], $task->ownerId);
@@ -774,8 +711,8 @@ final readonly class StockMovementService
     /**
      * Az áthelyezés célhelyi igazolása: a készlet, a foglalás és az összerendelés egyszerre vált át.
      *
-     * @param bool $sourceEmpty a forráshely (kivételes betárolásnál az átvételi hely is) kiürült
-     * @param int|null $foundQuantity eltérő talált darabszám; a könyvelés a teljes mennyiség marad, és
+     * @param bool $sourceEmpty a forráshely kiürült
+     * @param int|null $foundQuantity eltérő talált darabszám, nulla is lehet; a könyvelés a teljes mennyiség marad, és
      *                                leltárkérés készül
      */
     public function confirmTransfer(
@@ -816,16 +753,18 @@ final readonly class StockMovementService
                     'Az áthelyezést előbb fel kell venni a forráshely szkennelésével.',
                 );
             }
-            $this->rules->assertScanned($source, $sourceBarcode);
-            if (!in_array($task->itemId, $this->items->idsByCode($task->ownerId, $itemCode), true)) {
-                throw new ConflictException(ErrorCode::WrongItem, 'Nem ez az áthelyezendő cikk.');
+            // Átvett feladatot csak az új végrehajtó igazolhat; a korábbi előbb újra felveszi.
+            if (self::isTaken($task, $actor)) {
+                throw $this->taskTaken($task);
             }
+            $this->rules->assertScanned($source, $sourceBarcode);
+            $this->codes->assertTransferItem($task->ownerId, $task->itemId, $itemCode);
             $this->rules->assertScanned($target, $targetBarcode);
             $this->assertPreviousTargetConfirmed($task, $locked);
             if (!$sourceEmpty) {
                 throw new ConflictException(
                     ErrorCode::SourceNotEmpty,
-                    'Az áthelyezés csak akkor igazolható, ha minden felvételi hely kiürült.',
+                    'Az áthelyezés csak akkor igazolható, ha a forráshely kiürült.',
                 );
             }
             $this->rules->assertNoOpenReport($context);
@@ -866,45 +805,30 @@ final readonly class StockMovementService
     }
 
     /**
-     * Áthelyezés lemondása. Megkezdett feladatnál a forráshely szkennelése igazolja a visszarakást.
-     * Kivételes betárolásnál a betárolás visszakönyvelődik, és a jelzés újra nyitott lesz; ha már
-     * megkezdték, az átvételi hely szkennelése is kell, mert az áru egy része oda kerül vissza.
+     * Áthelyezés lemondása, készlethatás nélkül. Megkezdett feladatnál a forráshely szkennelése igazolja a visszarakást.
+     * Jelzésből indult áthelyezésnél a jelzés újra nyitott, mert a maradék még a kolliban vár.
      */
     public function cancelTransfer(
         Actor $actor,
         RequestId $requestId,
         int $taskId,
         ?string $sourceBarcode = null,
-        ?string $receivingBarcode = null,
     ): OperationResult {
         $actor->requireAny(Permission::TransferManage);
         $sourceBarcode = $sourceBarcode === null ? null : Input::text($sourceBarcode, 'Forráshely');
-        $receivingBarcode = $receivingBarcode === null ? null : Input::text($receivingBarcode, 'Átvételi hely');
-        $payload = [$taskId, $sourceBarcode, $receivingBarcode];
 
-        return $this->execute($actor, $requestId, 'cancel_transfer', $payload, function (
-            int $request,
-        ) use (
+        return $this->execute($actor, $requestId, 'cancel_transfer', [$taskId, $sourceBarcode], function () use (
             $actor,
             $requestId,
             $taskId,
             $sourceBarcode,
-            $receivingBarcode,
         ): OperationResult {
-            [$task, $locked, $context] = $this->lockOpenTask($actor, $taskId, [TaskType::Full]);
-            $source = $locked[$task->sourceLocationId];
+            [$task, $locked] = $this->lockOpenTask($actor, $taskId, [TaskType::Full]);
             if ($task->status === TaskStatus::InProgress) {
-                $this->rules->assertScanned($source, $sourceBarcode ?? '');
-                if ($task->outstandingLocationId !== null) {
-                    $this->rules->assertScanned($locked[$task->outstandingLocationId], $receivingBarcode ?? '');
-                }
+                $this->rules->assertScanned($locked[$task->sourceLocationId], $sourceBarcode ?? '');
                 $this->assertPreviousTargetConfirmed($task, $locked);
             }
 
-            $operationId = null;
-            if ($task->noFitReportId !== null) {
-                $operationId = $this->reversePutaway($request, $actor, $task, $context->item, $source, $locked);
-            }
             $this->tasks->cancel($taskId, $actor->userId);
             if ($task->noFitReportId !== null) {
                 $this->reports->reopen($task->noFitReportId);
@@ -920,7 +844,7 @@ final readonly class StockMovementService
                 );
             }
 
-            return self::taskResult($task, TaskStatus::Cancelled, $source->id, $operationId);
+            return self::taskResult($task, TaskStatus::Cancelled, $task->sourceLocationId);
         });
     }
 
@@ -961,15 +885,14 @@ final readonly class StockMovementService
             $blockedBarcode,
             $targetStatus,
         ): OperationResult {
-            [$seen, $ownerId] = $this->scannedSource(
+            [$seen, $ownerId] = $this->codes->source(
                 $actor,
                 $sourceBarcode,
                 LocationType::Storage,
-                LocationType::Receiving,
                 LocationType::NewPart,
             );
-            $itemId = $this->itemIdByCode($ownerId, $itemCode);
-            $seenTarget = $this->locationByBarcode($actor, $blockedBarcode);
+            $itemId = $this->codes->itemId($ownerId, $itemCode);
+            $seenTarget = $this->codes->location($actor, $blockedBarcode);
 
             $locked = $this->locks->locations([$seen->id, $seenTarget->id]);
             $source = self::unchangedOwner($locked[$seen->id], $ownerId);
@@ -1046,11 +969,11 @@ final readonly class StockMovementService
             $quantity,
             $targetBarcode,
         ): OperationResult {
-            [$seen, $ownerId] = $this->scannedSource($actor, $blockedBarcode, LocationType::Blocked);
-            $itemId = $this->itemIdByCode($ownerId, $itemCode);
+            [$seen, $ownerId] = $this->codes->source($actor, $blockedBarcode, LocationType::Blocked);
+            $itemId = $this->codes->itemId($ownerId, $itemCode);
             $targetId = $targetBarcode === null
                 ? $this->assignedLocationId($ownerId, $itemId)
-                : $this->locationByBarcode($actor, $targetBarcode)->id;
+                : $this->codes->location($actor, $targetBarcode)->id;
 
             $locked = $this->locks->locations([$seen->id, $targetId]);
             $source = self::unchangedOwner($locked[$seen->id], $ownerId);
@@ -1064,7 +987,7 @@ final readonly class StockMovementService
             $this->rules->assertMovable($context);
             $this->rules->assertSource($source);
             self::assertUnblockable($context);
-            $this->assertPutawayTarget($context, $target);
+            $this->rules->assertPutawayTarget($context, $target);
             $row = $this->rules->assertFreeQuantity(
                 $this->stock->lockByKey($ownerId, $itemId, $source->id, $sourceStatus),
                 $quantity,
@@ -1114,7 +1037,7 @@ final readonly class StockMovementService
                     ['expected_location' => $barcode],
                 );
             }
-            $this->assertPutawayTarget($context, $target);
+            $this->rules->assertPutawayTarget($context, $target);
 
             return $this->completeReservedTask($request, $actor, $task, $target, MovementType::Unblock);
         });
@@ -1165,8 +1088,8 @@ final readonly class StockMovementService
             $quantity,
             $reason,
         ): OperationResult {
-            [$seen, $ownerId] = $this->scannedSource($actor, $blockedBarcode, LocationType::Blocked);
-            $itemId = $this->itemIdByCode($ownerId, $itemCode);
+            [$seen, $ownerId] = $this->codes->source($actor, $blockedBarcode, LocationType::Blocked);
+            $itemId = $this->codes->itemId($ownerId, $itemCode);
 
             $source = self::unchangedOwner($this->locks->locations([$seen->id])[$seen->id], $ownerId);
             $this->locks->stock($ownerId, [$itemId], [$source->id]);
@@ -1210,7 +1133,7 @@ final readonly class StockMovementService
             int $quantity,
         ): StockRow {
             if ($context->item->status === ItemStatus::Discontinued) {
-                throw self::itemStatusNotAllowed($context, 'nem foglalható');
+                throw StockRules::itemStatusNotAllowed($context, 'nem foglalható');
             }
             $this->rules->assertSource($location);
 
@@ -1286,7 +1209,7 @@ final readonly class StockMovementService
             self::assertAssignmentUnchanged($context, $locationId);
             $this->rules->assertScanned($location, $locationBarcode);
             if ($context->item->status !== ItemStatus::Discontinued) {
-                throw self::itemStatusNotAllowed($context, 'csak kivezetett cikk összerendelése bontható fel');
+                throw StockRules::itemStatusNotAllowed($context, 'csak kivezetett cikk összerendelése bontható fel');
             }
             $this->closureCheck->assertClosable($context);
 
@@ -1403,51 +1326,22 @@ final readonly class StockMovementService
         return $item->ownerId;
     }
 
-    private function locationByBarcode(Actor $actor, string $barcode): Location
-    {
-        $location = $this->locations->findByBarcode($barcode);
-        if ($location === null || ($location->ownerId !== null && !$actor->canSeeOwner($location->ownerId))) {
-            throw new NotFoundException(ErrorCode::LocationNotFound, 'A tárhely nem található.');
-        }
-
-        return $location;
-    }
-
-    /**
-     * A szkennelt forráshely és annak tulajdonosa. A tulajdonost a hely adja, nem a cikkszkennelés.
-     *
-     * @return array{Location, int}
-     */
-    private function scannedSource(Actor $actor, string $barcode, LocationType ...$types): array
-    {
-        $location = $this->locationByBarcode($actor, $barcode);
-        StockRules::assertType($location, ...$types);
-
-        return [
-            $location,
-            $location->ownerId ?? throw new ConflictException(
-                ErrorCode::InsufficientStock,
-                "A(z) {$location->barcode} tárhely üres.",
-                ['location' => $location->barcode, 'free' => 0],
-            ),
-        ];
-    }
-
-    private function itemIdByCode(int $ownerId, string $code): int
-    {
-        $ids = $this->items->idsByCode($ownerId, $code);
-        if (count($ids) > 1) {
-            throw PackageItemFinder::ambiguous();
-        }
-
-        return $ids[0] ?? throw new NotFoundException(ErrorCode::ItemNotFound, 'A cikk nem található.');
-    }
-
     private function assertOwnerActive(int $ownerId): void
     {
         if ($this->owners->lockIsActive($ownerId) !== true) {
             throw new ConflictException(ErrorCode::OwnerInactive, 'A tulajdonos inaktív, áru nem vehető át.');
         }
+    }
+
+    /** A kolli tulajdonosa; az idegen kolli nem található. */
+    private function packageOwner(Actor $actor, int $packageId): int
+    {
+        $ownerId = $this->inbound->packageOwner($packageId);
+        if ($ownerId === null || !$actor->canSeeOwner($ownerId)) {
+            throw new NotFoundException(ErrorCode::PackageNotFound, 'A kolli nem található.');
+        }
+
+        return $ownerId;
     }
 
     private function assignedLocationId(int $ownerId, int $itemId): int
@@ -1511,7 +1405,7 @@ final readonly class StockMovementService
 
     // ---------------------------------------------------------------- Részlépések
 
-    /** A téves mennyiség már elhagyta az átvételi helyet: a készletet a leltár javítja majd. */
+    /** A téves mennyiség a könyvelés helyén már nincs meg szabadon: a készletet a leltár javítja majd. */
     private function requestReceiptCount(
         Actor $actor,
         PackageReceipt $receipt,
@@ -1522,7 +1416,7 @@ final readonly class StockMovementService
         if ($countLocation === null) {
             throw new ConflictException(
                 ErrorCode::CountLocationRequired,
-                'A különbség már nincs meg az átvételi helyen. Adja meg azt a helyet, ahová a téves mennyiség került.',
+                'A különbség a könyvelés helyén már nincs meg szabadon. Adja meg azt a helyet, ahová a téves mennyiség került.',
             );
         }
         $this->rules->assertHeldBy($countLocation, $receipt->ownerId);
@@ -1553,54 +1447,6 @@ final readonly class StockMovementService
         return new Reference('INBOUND_PACKAGE', $packageId);
     }
 
-    /** A cikk csak a saját standard helyére kerülhet; ha még nincs ilyen, NEW_PART helyre. */
-    private function assertPutawayTarget(ItemContext $context, Location $target): void
-    {
-        $ownerId = $context->item->ownerId;
-        $standardId = $context->assignment?->locationId;
-        if ($standardId === null) {
-            $this->rules->assertUnassignedTarget($target, LocationType::NewPart, $context->item);
-
-            return;
-        }
-        if ($standardId !== $target->id) {
-            $barcode = $this->locations->find($standardId)?->barcode;
-            throw new ConflictException(
-                ErrorCode::WrongLocation,
-                "A cikk helye: {$barcode}.",
-                ['expected_location' => $barcode],
-            );
-        }
-        $this->rules->assertTarget($target, LocationType::Storage, $ownerId);
-    }
-
-    private function assertTransferCanStart(ItemContext $context, Location $source): void
-    {
-        $ownerId = $context->item->ownerId;
-        if ($this->picking->hasStartedPick($ownerId, $context->item->id, $source->id)) {
-            throw new ConflictException(
-                ErrorCode::PickInProgress,
-                "A(z) {$source->barcode} helyen megkezdett szedés van, előbb azt kell befejezni.",
-                ['location' => $source->barcode],
-            );
-        }
-        $taskIds = array_keys($this->locks->openTasksAt($source->id));
-        if ($taskIds !== []) {
-            throw self::openTaskOnLocation($source, $taskIds);
-        }
-    }
-
-    /** @param list<int> $taskIds */
-    private static function openTaskOnLocation(Location $location, array $taskIds): ConflictException
-    {
-        return new ConflictException(
-            ErrorCode::OpenTaskOnLocation,
-            "A(z) {$location->barcode} helyet nyitott zárolás, feloldás vagy áthelyezés érinti. "
-            . 'Előbb azt kell befejezni vagy lemondani.',
-            ['location' => $location->barcode, 'task_ids' => $taskIds],
-        );
-    }
-
     /** @param array<int, Location> $locked */
     private function assertPreviousTargetConfirmed(TransferTask $task, array $locked): void
     {
@@ -1614,39 +1460,34 @@ final readonly class StockMovementService
         }
     }
 
-    /** @param array<int, Location> $locked */
-    private function reversePutaway(
-        int $request,
+    /** A standard hely teljes készletének áthelyezési feladata; a készlet az igazolásig nem változik. */
+    private function startFullTransfer(
         Actor $actor,
-        TransferTask $task,
-        Item $item,
-        Location $source,
-        array $locked,
-    ): int {
-        $quantity = $task->outstandingQuantity ?? throw new LogicException('Hiányzik a kint lévő mennyiség.');
-        $receiving = $locked[$task->outstandingLocationId];
-        $this->rules->assertSource($source, lockedAllowed: true);
-        $this->rules->assertUnassignedTarget($receiving, LocationType::Receiving, $item);
-
-        $row = $this->taskStockRow($task);
-        if ($row->free() < $quantity) {
-            throw new ConflictException(
-                ErrorCode::CancelBelowReserved,
-                "Az áthelyezés nem mondható le: a visszakönyvelés után a(z) {$source->barcode} helyen kevesebb áru "
-                . "maradna a foglaltnál ({$row->reservedQuantity} db). A célhely módosítható.",
-                ['location' => $source->barcode, 'reserved' => $row->reservedQuantity],
-            );
-        }
-
-        return $this->ledger->move(
-            new Booking($request, $actor, MovementType::Reversal, $quantity, new MovementNote(
-                new Reference('TRANSFER_TASK', $task->id),
-                self::REASON_TRANSFER_CANCELLED,
-                reversesOperationId: $task->putawayOperationId,
-            )),
-            $row,
-            $receiving,
+        StockRow $row,
+        Location $target,
+        ?int $reportId = null,
+    ): OperationResult {
+        $taskId = $this->tasks->add(
+            TaskType::Full,
+            $row->ownerId,
+            $row->itemId,
+            $row->locationId,
+            $target->id,
             StockStatus::Available,
+            StockStatus::Available,
+            $row->quantity,
+            $actor->userId,
+            $reportId,
+        );
+
+        return new OperationResult(
+            $row->ownerId,
+            $row->itemId,
+            $row->quantity,
+            $target->id,
+            taskId: $taskId,
+            taskStatus: TaskStatus::Pending,
+            reportId: $reportId,
         );
     }
 
@@ -1802,16 +1643,24 @@ final readonly class StockMovementService
         if ($status === ItemStatus::Discontinued
             || ($status === ItemStatus::PhasingOut && $context->assignment === null)
         ) {
-            throw self::itemStatusNotAllowed($context, 'nem oldható fel');
+            throw StockRules::itemStatusNotAllowed($context, 'nem oldható fel');
         }
     }
 
-    private static function itemStatusNotAllowed(ItemContext $context, string $consequence): ConflictException
+    /** A feladatot más kezdte meg vagy vette át. */
+    private static function isTaken(TransferTask $task, Actor $actor): bool
     {
+        return $task->executorId !== null && $task->executorId !== $actor->userId;
+    }
+
+    private function taskTaken(TransferTask $task): ConflictException
+    {
+        $name = $this->tasks->executorName($task->id);
+
         return new ConflictException(
-            ErrorCode::ItemStatusNotAllowed,
-            "A cikk állapota {$context->item->status->label()}: {$consequence}.",
-            ['status' => $context->item->status->value],
+            ErrorCode::TaskTaken,
+            "Ezt a feladatot {$name} végzi.",
+            ['executor_name' => $name],
         );
     }
 

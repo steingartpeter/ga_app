@@ -28,7 +28,7 @@ return static function (Suite $suite): void {
         [$t1, $t2, $shipment] = $shared($w);
         $overview = $w->services->inbound->overview;
         $user = $w->actorOf('owner_user', $t2);
-        $w->do('warehouse_worker', 'arrivePackage', $shipment, '70001');
+        $w->arrive($shipment, '70001');
         $rows = $overview->shipments($user);
         Assert::same([$shipment], array_column($rows, 'id'));
         Assert::same([[$t2, 1, 0]], array_map(
@@ -100,7 +100,7 @@ return static function (Suite $suite): void {
         [$t1, , $shipment] = $shared($w);
         $overview = $w->services->inbound->overview;
         [$package] = $w->column('SELECT id FROM inbound_packages ORDER BY id');
-        $w->do('warehouse_worker', 'arrivePackage', $shipment, '70001');
+        $w->arrive($shipment, '70001');
         $lines = static fn ($actor): array => [
             ...$overview->package($actor, $package)['lines'], ...$overview->differences($actor, $shipment)['lines'],
         ];
@@ -121,15 +121,14 @@ return static function (Suite $suite): void {
     $suite->integration('Kolli cikkenként összesítve, eltérések és a leltárra váró mennyiség nélküli átvett darab', static function (World $w): void {
         $owner = $w->owner('T1');
         [$first, $second] = [$w->stocked($owner, 'P-1', 'A', 1), $w->item($owner, 'P-2')];
-        $w->location('R', 'RECEIVING');
         $id = $w->package($owner, [[$first, 4], [$second, 5], [$first, 3]]);
-        $w->location('R2', 'RECEIVING');
-        $w->do('warehouse_worker', 'receive', $id, 'P-2', 'R2', 5);
-        $receipt = $w->do('warehouse_worker', 'receive', $id, 'P-1', 'R', 7)->receiptId;
+        $w->location('N', 'NEW_PART');
+        $w->do('warehouse_worker', 'receive', $id, 'P-2', 'N', 5);
+        $receipt = $w->do('warehouse_worker', 'receive', $id, 'P-1', 'A', 7)->receiptId;
         $overview = $w->services->inbound->overview;
         $worker = $w->actor('warehouse_worker');
         Assert::same([], $overview->differences($worker, $w->shipmentOf($id))['lines']);
-        $w->do('warehouse_worker', 'putAway', 'R', 'P-1', 7, 'A');
+        $w->run($w->reserveCall($owner, $first, 7));
         $w->do('trouble_shooter', 'correctReceipt', $receipt, 5, 'Elszámolás');
         $goods = $w->do('warehouse_worker', 'reportUnknownGoods', $w->noticeOf($id), 'Doboz', 1)->unknownGoodsId;
 
@@ -174,13 +173,13 @@ return static function (Suite $suite): void {
     $suite->integration('Leltárra váró sérült darab a felületen is levonva, a visszajelzéssel azonosan', static function (World $w): void {
         $owner = $w->owner('T1');
         $item = $w->item($owner, 'P-1');
-        $w->location('R', 'RECEIVING');
         $w->location('Z', 'BLOCKED');
+        $w->location('N', 'NEW_PART');
         $id = $w->package($owner, [[$item, 4], [$item, 6]]);
         $damaged = StockStatus::Damaged;
-        $receipt = $w->do('warehouse_worker', 'receive', $id, 'P-1', 'R', 10, $damaged)->receiptId;
-        $task = $w->do('trouble_shooter', 'startBlock', 'R', 'P-1', $damaged, 10, 'Z', $damaged)->taskId;
-        $w->do('warehouse_worker', 'confirmBlock', $task, 'Z');
+        $receipt = $w->do('warehouse_worker', 'receive', $id, 'P-1', 'Z', 10, $damaged)->receiptId;
+        // A feloldásra lefoglalt áru miatt a javítás leltárra vár.
+        $w->do('trouble_shooter', 'startUnblock', 'Z', 'P-1', $damaged, 10, 'N');
         $w->do('trouble_shooter', 'correctReceipt', $receipt, 3, 'Elszámolás', 'Z');
         $overview = $w->services->inbound->overview;
         $worker = $w->actor('warehouse_worker');
@@ -192,7 +191,7 @@ return static function (Suite $suite): void {
         Assert::same([[3, 3, 0], [0, 0, 0]], $amounts($package['lines']));
         Assert::same([[3, 3, 0]], $amounts($package['items']));
         Assert::same([[3, 3, 0], [0, 0, 0]], $amounts($overview->differences($worker, $w->shipmentOf($id))['lines']));
-        $w->do('warehouse_worker', 'finishReceiving', $w->shipmentOf($id));
+        $w->finishShipment($w->shipmentOf($id));
         $w->do('warehouse_manager', 'closeDiscrepancy', $w->noticeOf($id), 'Rendben');
         $content = $w->column('SELECT content FROM outbox_messages')[0];
         Assert::contains(';P-1;4;3;3;0;', $content);

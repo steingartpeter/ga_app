@@ -25,7 +25,7 @@ return static function (Suite $suite): void {
                     $items[$w->item($owner, $number)] = $owner;
                 }
             }
-            foreach (['RECEIVING' => 3, 'NEW_PART' => 3, 'STORAGE' => 6, 'BLOCKED' => 2] as $type => $count) {
+            foreach (['NEW_PART' => 4, 'STORAGE' => 6, 'BLOCKED' => 2] as $type => $count) {
                 for ($i = 1; $i <= $count; $i++) {
                     $w->location($codes[$type][] = "{$type}-{$i}", $type);
                 }
@@ -36,7 +36,7 @@ return static function (Suite $suite): void {
             $newPart = static fn (): string => $pick($codes['NEW_PART']);
             $blockedStatus = static fn (): StockStatus => $pick([StockStatus::Damaged, StockStatus::OnHold]);
             // Létező készletsor, hogy a lépések nagy része elvben végrehajtható legyen: hely, cikk, állapot, standard hely.
-            $stock = static function (string $type) use ($w, $pick, $codes): array {
+            $stock = static function (string $type, bool $withHome = false) use ($w, $pick, $codes): array {
                 $rows = $w->rows(
                     'SELECT l.barcode, i.item_number, s.stock_status, h.barcode AS home FROM stock s
                      JOIN locations l ON l.id = s.location_id JOIN items i ON i.id = s.item_id
@@ -44,6 +44,7 @@ return static function (Suite $suite): void {
                      LEFT JOIN locations h ON h.id = a.location_id WHERE s.location_type = ? ORDER BY s.id',
                     [$type],
                 );
+                $withHome && $rows = array_values(array_filter($rows, static fn (array $r): bool => $r['home'] !== null)) ?: $rows;
                 $row = $rows === [] ? [$codes[$type][0], 'P-1', 'AVAILABLE', null] : array_values($pick($rows));
 
                 return [$row[0], $row[1], StockStatus::from($row[2]), $row[3]];
@@ -57,7 +58,6 @@ return static function (Suite $suite): void {
 
                 return $tasks !== [] ? $pick($tasks) : [
                     'id' => 0, 'item_id' => $item(), 'previous_target_location_id' => null,
-                    'outstanding_location_id' => null,
                     'source_location_id' => $w->locations['STORAGE-1'], 'target_location_id' => $w->locations['STORAGE-2'],
                 ];
             };
@@ -65,29 +65,60 @@ return static function (Suite $suite): void {
                 $w->column("SELECT id FROM no_fit_reports WHERE status = 'OPEN' ORDER BY id") ?: [0],
             );
 
+            $package = static fn (): int => $pick($w->column(
+                "SELECT p.id FROM inbound_packages p JOIN inbound_notices n ON n.id = p.notice_id
+                 WHERE p.status = 'ARRIVED' AND n.status = 'RECEIVING' ORDER BY p.id",
+            ) ?: [$w->package($items[$i = $item()], [[$i, 3 * $n()]])]);
+
             $steps = [
-                'receive' => static fn () => $w->receive(
-                    $items[$i = $item()], $i, $pick($codes['RECEIVING']), 3 * $n(),
-                    $pick([StockStatus::Available, StockStatus::Available, StockStatus::Damaged]), (bool) $random->getInt(0, 1),
+                'receive' => static function () use ($w, $items, $item, $pick, $newPart, $codes, $n, $random): void {
+                    $id = $item();
+                    $status = $pick([StockStatus::Available, StockStatus::Available, StockStatus::Damaged]);
+                    $target = $status === StockStatus::Damaged || $random->getInt(1, 5) === 1
+                        ? $pick($codes['BLOCKED'])
+                        : $w->assignedTo($id) ?? $newPart();
+                    $w->receive($items[$id], $id, $target, 3 * $n(), $status, (bool) $random->getInt(0, 1));
+                },
+                'receiveAnywhere' => static fn () => $w->receive(
+                    $items[$i = $item()], $i, $pick([$storage(), $newPart(), $pick($codes['BLOCKED']), $w->zone()]), $n(),
                 ),
-                'putAway' => static function () use ($w, $stock, $pick, $newPart, $n): void {
-                    [$from, $number, , $home] = $stock($pick(['RECEIVING', 'NEW_PART']));
+                'package' => static fn () => $w->package($items[$i = $item()], [[$i, 3 * $n()]]),
+                'finishShipment' => static fn () => $w->finishShipment($w->shipmentOf($package())),
+                'splitNewPart' => static function () use ($w, $items, $item, $newPart, $storage, $n): void {
+                    // Egy új cikk két helyen; a kijelölés után az egyik maradéka vár betárolásra.
+                    $id = $item();
+                    if ($w->assignedTo($id) !== null) {
+                        return;
+                    }
+                    foreach ([$newPart(), $newPart()] as $target) {
+                        $w->receive($items[$id], $id, $target, $n());
+                    }
+                    [$from] = $w->column(
+                        "SELECT l.barcode FROM stock s JOIN locations l ON l.id = s.location_id WHERE s.item_id = ? AND s.location_type = 'NEW_PART'",
+                        [$id],
+                    );
+                    $w->do('trouble_shooter', 'assignStandardLocation', $from, $w->itemNumber($id), $storage());
+                },
+                'putAway' => static function () use ($w, $stock, $newPart, $n): void {
+                    [$from, $number, , $home] = $stock('NEW_PART', true);
                     $w->do('warehouse_worker', 'putAway', $from, $number, $n(), $home ?? $newPart());
                 },
-                'putAwayAnywhere' => static fn () => $w->do(
-                    'warehouse_worker', 'putAway', $pick($codes['RECEIVING']), $pick(['P-1', 'P-2']), $n(),
-                    $pick([$storage(), $newPart()]),
-                ),
                 'assignStandardLocation' => static function () use ($w, $stock, $storage): void {
                     [$from, $number] = $stock('NEW_PART');
                     $w->do('trouble_shooter', 'assignStandardLocation', $from, $number, $storage());
                 },
-                'recordDimensions' => static fn () => $w->do(
-                    'trouble_shooter', 'recordDimensions', $item(), new ItemDimensions($n(), $n(), $n(), $n()),
-                ),
-                'reportNoFit' => static function () use ($w, $stock, $n): void {
-                    [$from, $number] = $stock('RECEIVING');
-                    $w->do('warehouse_worker', 'reportNoFit', $from, $number, $n());
+                'recordDimensions' => static function () use ($w, $item, $n): void {
+                    $id = $item();
+                    $seen = array_values($w->rows('SELECT length_mm, width_mm, height_mm, weight_g FROM items WHERE id = ?', [$id])[0]);
+                    $w->do(
+                        'trouble_shooter', 'recordDimensions', $id, new ItemDimensions($n(), $n(), $n(), $n()),
+                        $seen[0] === null ? null : new ItemDimensions(...$seen),
+                    );
+                },
+                'reportNoFit' => static function () use ($w, $package, $n): void {
+                    $id = $package();
+                    [$number] = $w->column('SELECT i.item_number FROM inbound_lines l JOIN items i ON i.id = l.item_id WHERE l.package_id = ?', [$id]);
+                    $w->do('warehouse_worker', 'reportNoFit', $id, $number, $n());
                 },
                 'cancelNoFitReport' => static fn () => $w->do('trouble_shooter', 'cancelNoFitReport', $report()),
                 'resolveNoFit' => static fn () => $w->do('trouble_shooter', 'resolveNoFit', $report(), $storage()),
@@ -114,13 +145,10 @@ return static function (Suite $suite): void {
                 },
                 'cancelTransfer' => static function () use ($w, $task, $barcode): void {
                     $t = $task('FULL');
-                    $w->do(
-                        'warehouse_manager', 'cancelTransfer', $t['id'], $barcode($t['source_location_id']),
-                        $t['outstanding_location_id'] === null ? null : $barcode($t['outstanding_location_id']),
-                    );
+                    $w->do('warehouse_manager', 'cancelTransfer', $t['id'], $barcode($t['source_location_id']));
                 },
                 'startBlock' => static function () use ($w, $stock, $pick, $codes, $blockedStatus, $n): void {
-                    [$from, $number, $status] = $stock($pick(['STORAGE', 'RECEIVING', 'NEW_PART']));
+                    [$from, $number, $status] = $stock($pick(['STORAGE', 'NEW_PART']));
                     $w->do('trouble_shooter', 'startBlock', $from, $number, $status, $n(), $pick($codes['BLOCKED']), $blockedStatus());
                 },
                 'confirmBlock' => static function () use ($w, $task, $barcode): void {
@@ -182,14 +210,16 @@ return static function (Suite $suite): void {
     $suite->integration('AC-04 Készlettel, összerendeléssel vagy nyitott feladattal bíró hely típusa nem módosítható (adatbázis)', static function (World $w) use ($rejected): void {
         [, $item] = $w->example();
         $w->do('warehouse_manager', 'startTransfer', $item, 'B');
-        foreach (['A' => 'készlet és összerendelés', 'R' => 'készlet', 'B' => 'nyitott feladat célja'] as $barcode => $_) {
+        $w->atNewPart($w->ownerOf('A'), $w->item($w->ownerOf('A'), 'P-2'), 'N', 1);
+        foreach (['A' => 'készlet és összerendelés', 'N' => 'készlet', 'B' => 'nyitott feladat célja', 'ZONA' => 'kipakolásra váró kolli'] as $barcode => $_) {
             $rejected($w, 1451, "UPDATE locations SET type = 'PACKING' WHERE barcode = '{$barcode}'");
         }
     });
 
     $suite->integration('AC-04 Készlettel vagy összerendeléssel bíró hely nem inaktiválható (adatbázis)', static function (World $w) use ($rejected): void {
-        $w->example();
-        foreach (['A', 'R'] as $barcode) {
+        [$owner] = $w->example();
+        $w->atNewPart($owner, $w->item($owner, 'P-2'), 'N', 1);
+        foreach (['A', 'N'] as $barcode) {
             $rejected($w, 3819, "UPDATE locations SET status = 'INACTIVE' WHERE barcode = '{$barcode}'");
         }
     });
@@ -199,6 +229,14 @@ return static function (Suite $suite): void {
         $rejected($w, 3819, "UPDATE stock SET quantity = -1, reserved_quantity = 0 WHERE item_id = {$item}");
         $rejected($w, 3819, "UPDATE stock SET reserved_quantity = quantity + 1 WHERE item_id = {$item}");
         $rejected($w, 3819, "UPDATE stock SET reserved_quantity = -1 WHERE item_id = {$item}");
+    });
+
+    $suite->integration('AC-158 Átvételi zónában készletet és tulajdonost az adatbázis is elutasít', static function (World $w) use ($rejected): void {
+        [$owner, $item] = $w->example();
+        $rejected($w, 3819, "UPDATE locations SET owner_id = {$owner} WHERE barcode = 'ZONA'");
+        // A készletsor a tulajdonosi idegen kulcs előtt, a típusán akad el.
+        $rejected($w, 3819, "INSERT INTO stock (owner_id, item_id, location_id, location_type, stock_status, quantity)
+            VALUES ({$owner}, {$item}, {$w->locations['ZONA']}, 'RECEIVING', 'AVAILABLE', 1)");
     });
 
     $suite->integration('Második összerendelést cikkre és helyre is egyedi kulcs tilt (3.5)', static function (World $w) use ($rejected): void {
@@ -239,7 +277,6 @@ return static function (Suite $suite): void {
     });
 
     foreach ([
-        'AC-03, AC-18 HTTP 404 és 403 válasz, CSRF-token' => 'A betárolásnak és az áthelyezésnek még nincs HTTP-végpontja; az átvételét a ReceivingApiTest, a kivétel típusát a service-tesztek ellenőrzik.',
         'AC-04 Nyitott feladat célhelyének inaktiválása, tárhelykezelés' => 'Nincs tárhelykezelő szolgáltatás, és ezt az adatbázis sem tiltja.',
         'AC-11, AC-15, AC-35 Szedés indításának tiltása, megkezdett szedés befejezése' => 'Nincs komissiózási modul.',
         'AC-11, AC-15 Leltár indításának tiltása' => 'Nincs leltármodul.',

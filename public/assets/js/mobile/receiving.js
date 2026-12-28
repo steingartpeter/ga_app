@@ -1,5 +1,5 @@
 import { calendarDay, el } from '../core/dom.js';
-import { facts, isOpen, noticeStatus, startScreen } from './screen.js';
+import { facts, isOpen, noticeStatus, pageNumber, showPager, startScreen } from './screen.js';
 
 const PAGE_SIZE = 50;
 
@@ -29,13 +29,7 @@ const { content, refresh } = startScreen({
         if (shipments.length === 0) {
             list.append(el('li', { class: 'message' }, filter().has('q') ? 'Nincs a keresésnek megfelelő várt szállítmány.' : 'Nincs várt szállítmány.'));
         }
-        const last = Math.max(1, Math.ceil(total / size));
-        pager.hidden = last === 1 && page === 1;
-        pager.replaceChildren(
-            ...(page > 1 ? [pageLink(Math.min(page - 1, last), 'Előző')] : []),
-            el('span', {}, `${page}. oldal, összesen ${last}`),
-            ...(page < last ? [pageLink(page + 1, 'Következő')] : []),
-        );
+        showPager(pager, { page, size, total });
     },
 });
 content.append(form, list, pager);
@@ -46,17 +40,6 @@ form.addEventListener('submit', (event) => {
     history.replaceState(null, '', text === '' ? location.pathname : `?${new URLSearchParams({ q: text })}`);
     refresh();
 });
-
-function pageNumber() {
-    const page = filter().get('page') ?? '1';
-    return /^[1-9]\d{0,5}$/.test(page) ? page : '1';
-}
-
-function pageLink(page, label) {
-    const query = filter();
-    query.set('page', page);
-    return el('a', { class: 'button button-secondary', href: `?${query}` }, label);
-}
 
 function row(shipment) {
     const open = shipment.notices.filter(({ status }) => isOpen(status));

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Domain\Inbound\InboundResult;
 use App\Domain\Inbound\NoticeStatus;
 use App\Domain\Shared\DomainException;
 use App\Domain\Shared\ErrorCode;
@@ -36,6 +37,9 @@ final class World
     private int $users = 0;
 
     private int $packages = 0;
+
+    /** Az example() kipakolásra váró kollija. */
+    public private(set) int $openPackage = 0;
 
     private ?Inbox $inbox = null;
 
@@ -179,7 +183,40 @@ final class World
         return $e;
     }
 
-    /** Készletre vétel egy saját, a végére valódi műveletekkel lezárt avizón. */
+    /** Az átvételi zóna, ahol a tesztek kollijai állnak; az első használatkor jön létre. */
+    public function zone(): string
+    {
+        isset($this->locations['ZONA']) || $this->location('ZONA', 'RECEIVING');
+
+        return 'ZONA';
+    }
+
+    public function arriveCall(int $shipmentId, string $packageNumber): Call
+    {
+        return $this->call('warehouse_worker', 'arrivePackage', $shipmentId, $packageNumber, $this->zone());
+    }
+
+    public function arrive(int $shipmentId, string $packageNumber): InboundResult
+    {
+        return $this->run($this->arriveCall($shipmentId, $packageNumber));
+    }
+
+    /** Minden kipakolásra váró kolli készre jelentése, majd „Átvétel kész”. */
+    public function finishShipment(int $shipmentId): InboundResult
+    {
+        $waiting = $this->column(
+            "SELECT p.id FROM inbound_packages p JOIN inbound_notices n ON n.id = p.notice_id
+             WHERE n.shipment_id = ? AND n.status = 'RECEIVING' AND p.status = 'ARRIVED' ORDER BY p.id",
+            [$shipmentId],
+        );
+        foreach ($waiting as $packageId) {
+            $this->do('warehouse_worker', 'finishPackage', $packageId);
+        }
+
+        return $this->do('warehouse_worker', 'finishReceiving', $shipmentId);
+    }
+
+    /** Betárolás egy saját, a végére valódi műveletekkel lezárt avizó kollijából, közvetlenül a megadott célhelyre. */
     public function receive(
         int $ownerId,
         int $itemId,
@@ -194,7 +231,7 @@ final class World
             'SELECT n.id, n.shipment_id FROM inbound_notices n JOIN inbound_packages p ON p.notice_id = n.id WHERE p.id = ?',
             [$call->arguments[0]],
         );
-        $finished = $this->do('warehouse_worker', 'finishReceiving', $notice['shipment_id']);
+        $finished = $this->finishShipment($notice['shipment_id']);
         if ($finished->notices[$notice['id']] === NoticeStatus::Discrepancy) {
             $this->do('trouble_shooter', 'closeDiscrepancy', $notice['id'], 'Rendben');
         }
@@ -202,7 +239,7 @@ final class World
         return $result;
     }
 
-    /** Készletre vétel egy most létrejött, átvett kolliból; az avizó nyitva marad. */
+    /** Betárolás egy most létrejött, átvett kolliból; a kolli és az avizó nyitva marad. */
     public function receiveCall(
         int $ownerId,
         int $itemId,
@@ -245,12 +282,12 @@ final class World
             [$noticeId, $ownerId, "SZLA-{$this->packages}"],
         );
         $packageId = $this->insert(
-            "INSERT INTO inbound_packages
-                 (notice_id, owner_id, invoice_id, package_number, sequence_number, origin, status, arrived_by, arrived_at)
-             VALUES (?, ?, ?, ?, 1, 'ADVISED', ?, ?, " . ($arrived ? 'UTC_TIMESTAMP(3)' : 'NULL') . ')',
+            "INSERT INTO inbound_packages (notice_id, owner_id, invoice_id, package_number, sequence_number, origin,
+                 status, arrived_by, zone_location_id, arrived_at)
+             VALUES (?, ?, ?, ?, 1, 'ADVISED', ?, ?, ?, " . ($arrived ? 'UTC_TIMESTAMP(3)' : 'NULL') . ')',
             [
                 $noticeId, $ownerId, $invoiceId, "K-{$this->packages}", $arrived ? 'ARRIVED' : 'EXPECTED',
-                $arrived ? $userId : null,
+                $arrived ? $userId : null, $arrived ? $this->locations[$this->zone()] : null,
             ],
         );
         foreach ($lines as $index => [$itemId, $expected]) {
@@ -313,14 +350,11 @@ final class World
         ]);
     }
 
-    /** Átvett áru a megadott NEW_PART helyen; a hely szükség szerint létrejön. */
+    /** Új cikk áruja a megadott NEW_PART helyen; a hely szükség szerint létrejön. */
     public function atNewPart(int $ownerId, int $itemId, string $location, int $quantity): void
     {
-        $dock = "DOCK-{$ownerId}";
-        isset($this->locations[$dock]) || $this->location($dock, 'RECEIVING');
         isset($this->locations[$location]) || $this->location($location, 'NEW_PART');
-        $this->receive($ownerId, $itemId, $dock, $quantity);
-        $this->do('warehouse_worker', 'putAway', $dock, $this->itemNumber($itemId), $quantity, $location);
+        $this->receive($ownerId, $itemId, $location, $quantity);
     }
 
     public function assignCall(string $from, string $number, string $target): Call
@@ -328,7 +362,7 @@ final class World
         return $this->call('trouble_shooter', 'assignStandardLocation', $from, $number, $target);
     }
 
-    /** Átvett cikk a frissen kijelölt standard helyén; a hely szükség szerint létrejön. */
+    /** Betárolt cikk a frissen kijelölt standard helyén; a hely szükség szerint létrejön. */
     public function stocked(int $ownerId, string $number, string $location, int $quantity, int $reserved = 0): int
     {
         $itemId = $this->item($ownerId, $number);
@@ -343,31 +377,42 @@ final class World
     }
 
     /**
-     * A specifikáció 3.3 példája: A 40/30, R 60 darab, B szabad.
+     * A specifikáció 3.3 példája: A 40/30, a kipakolásra váró kolliban 60 darab, B szabad.
      *
      * @return array{int, int} tulajdonos, cikk
      */
     public function example(): array
     {
         $ownerId = $this->owner('T1');
-        foreach (['R' => 'RECEIVING', 'A' => 'STORAGE', 'B' => 'STORAGE', 'C' => 'STORAGE', 'Z' => 'BLOCKED'] as $code => $type) {
+        foreach (['A' => 'STORAGE', 'B' => 'STORAGE', 'C' => 'STORAGE', 'Z' => 'BLOCKED'] as $code => $type) {
             $this->location($code, $type);
         }
         $itemId = $this->stocked($ownerId, 'P-1', 'A', 40, 30);
-        $this->receive($ownerId, $itemId, 'R', 60);
+        $this->openPackage = $this->package($ownerId, [[$itemId, 60]]);
 
         return [$ownerId, $itemId];
     }
 
-    public function reportNoFit(): int
+    /** Betárolás az example() kollijából. */
+    public function unpackCall(int $quantity, string $target = 'A', StockStatus $status = StockStatus::Available): Call
     {
-        return $this->do('warehouse_worker', 'reportNoFit', 'R', 'P-1', 60)->reportId;
+        return $this->call('warehouse_worker', 'receive', $this->openPackage, 'P-1', $target, $quantity, $status);
     }
 
-    /** Az example() után: AC-12 állapota. @return int a feladat */
-    public function resolveNoFit(): int
+    /** @param int $unpacked ennyi darab fért el a standard helyen; a jelzés a kolliban maradó többiről szól */
+    public function reportNoFit(int $unpacked = 0): int
     {
-        return $this->do('trouble_shooter', 'resolveNoFit', $this->reportNoFit(), 'B')->taskId;
+        if ($unpacked > 0) {
+            $this->run($this->unpackCall($unpacked));
+        }
+
+        return $this->do('warehouse_worker', 'reportNoFit', $this->openPackage, 'P-1', 60 - $unpacked)->reportId;
+    }
+
+    /** Az example() után a jelzés rendezése a B hellyel; 20 betárolt darabbal az AC-12 állapota. @return int a feladat */
+    public function resolveNoFit(int $unpacked = 0): int
+    {
+        return $this->do('trouble_shooter', 'resolveNoFit', $this->reportNoFit($unpacked), 'B')->taskId;
     }
 
     public function pickUp(int $taskId, string $source = 'A'): void
@@ -594,15 +639,18 @@ final class World
         $empty('NEW_PART készlet csak szabad vagy zárolásra lefoglalt AVAILABLE lehet', <<<'SQL'
             SELECT id FROM stock WHERE location_type = 'NEW_PART' AND (stock_status <> 'AVAILABLE' OR quantity = 0)
             SQL);
-        $empty('átvételi, új cikk és zárolt helyen egyszerre egy cikk áll, a nyitott feladatok áruját is számolva', <<<'SQL'
+        $empty('új cikk és zárolt helyen egyszerre egy cikk áll, a nyitott feladatok áruját is számolva', <<<'SQL'
             SELECT l.barcode FROM locations l JOIN (
                 SELECT location_id, item_id FROM stock WHERE quantity > 0
                 UNION SELECT source_location_id, item_id FROM transfer_tasks WHERE status IN ('PENDING', 'IN_PROGRESS')
                 UNION SELECT target_location_id, item_id FROM transfer_tasks WHERE status IN ('PENDING', 'IN_PROGRESS')
-                UNION SELECT outstanding_location_id, item_id FROM transfer_tasks
-                      WHERE status IN ('PENDING', 'IN_PROGRESS') AND outstanding_location_id IS NOT NULL
             ) u ON u.location_id = l.id
-            WHERE l.type IN ('RECEIVING', 'NEW_PART', 'BLOCKED') GROUP BY l.id, l.barcode HAVING COUNT(DISTINCT u.item_id) > 1
+            WHERE l.type IN ('NEW_PART', 'BLOCKED') GROUP BY l.id, l.barcode HAVING COUNT(DISTINCT u.item_id) > 1
+            SQL);
+        $empty('az átvételi zóna készletmentes, és tulajdonosa sincs', <<<'SQL'
+            SELECT l.id FROM locations l WHERE l.type = 'RECEIVING' AND (
+                l.owner_id IS NOT NULL OR EXISTS (SELECT 1 FROM stock_movements m WHERE m.location_id = l.id)
+            )
             SQL);
         $empty('minden véglegesített kérésnek van eredménye', 'SELECT id FROM processed_requests WHERE response IS NULL');
         $this->assertInbound($empty);
@@ -661,17 +709,29 @@ final class World
             LEFT JOIN inbound_lines l ON l.package_id = p.id
             WHERE n.status = 'CLOSED' AND n.closing_note IS NULL
             GROUP BY n.id, p.id
-            HAVING COALESCE(SUM(l.received_quantity), 0) = 0
+            HAVING MAX(p.status) = 'EXPECTED' OR (MAX(p.status) = 'ARRIVED' AND MAX(p.zone_location_id) IS NOT NULL)
+                OR COALESCE(SUM(l.received_quantity), 0) = 0
                 OR SUM(l.origin = 'UNADVISED' OR l.received_quantity <> l.expected_quantity
                        OR l.damaged_quantity + l.on_hold_quantity + l.count_pending_quantity > 0) > 0
             SQL);
         $empty('érvényes átvétel csak átvett kollin van', <<<'SQL'
             SELECT r.id FROM inbound_receipts r JOIN inbound_packages p ON p.id = r.package_id
-            WHERE r.status <> 'REVERSED' AND p.status <> 'ARRIVED'
+            WHERE r.status <> 'REVERSED' AND p.status = 'EXPECTED'
             SQL);
         $empty('meg nem kezdett avizónak nincs átvett kollija', <<<'SQL'
             SELECT p.id FROM inbound_packages p JOIN inbound_notices n ON n.id = p.notice_id
-            WHERE n.status = 'ANNOUNCED' AND p.status = 'ARRIVED'
+            WHERE n.status = 'ANNOUNCED' AND p.status <> 'EXPECTED'
+            SQL);
+        // Az átállás előtt átvett kollinak nincs zónája, és a befejezett avizóján is ARRIVED maradt.
+        $empty('befejezett átvételnek nincs kipakolásra váró kollija', <<<'SQL'
+            SELECT p.id FROM inbound_packages p JOIN inbound_notices n ON n.id = p.notice_id
+            WHERE n.status IN ('CLOSED', 'DISCREPANCY') AND p.status = 'ARRIVED' AND p.zone_location_id IS NOT NULL
+            SQL);
+        $empty('nyitott jelzés vagy abból indult nyitott áthelyezés kollija még kipakolásra vár', <<<'SQL'
+            SELECT r.id FROM no_fit_reports r JOIN inbound_packages p ON p.id = r.package_id
+            JOIN inbound_notices n ON n.id = p.notice_id
+            LEFT JOIN transfer_tasks t ON t.no_fit_report_id = r.id AND t.status IN ('PENDING', 'IN_PROGRESS')
+            WHERE (r.status = 'OPEN' OR t.id IS NOT NULL) AND (p.status <> 'ARRIVED' OR n.status <> 'RECEIVING')
             SQL);
         $empty('meg nem kezdett avizón nincs átvett darab és nyitott ismeretlenáru-jelzés', <<<'SQL'
             SELECT n.id FROM inbound_notices n

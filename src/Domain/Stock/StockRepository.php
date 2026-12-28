@@ -55,6 +55,32 @@ final class StockRepository extends Repository
         return $row === null ? null : StockRow::fromRow($row);
     }
 
+    /** Zárolás nélkül, csak megjelenítéshez. */
+    public function findByKey(int $ownerId, int $itemId, int $locationId, StockStatus $status): ?StockRow
+    {
+        $row = $this->row(
+            self::SELECT . ' WHERE owner_id = :owner_id AND item_id = :item_id AND location_id = :location_id
+                AND hu_key = 0 AND stock_status = :stock_status',
+            [
+                'owner_id' => $ownerId,
+                'item_id' => $itemId,
+                'location_id' => $locationId,
+                'stock_status' => $status->value,
+            ],
+        );
+
+        return $row === null ? null : StockRow::fromRow($row);
+    }
+
+    /** Zárolás nélkül, csak megjelenítéshez; nullás sor is számít. */
+    public function existsAtLocation(int $locationId): bool
+    {
+        return $this->ids(
+            'SELECT id FROM stock WHERE location_id = :location_id LIMIT 1',
+            ['location_id' => $locationId],
+        ) !== [];
+    }
+
     /** Nullás sor is számít. A hívó már zárolta a tárhelyet. */
     public function lockExistsAtLocation(int $locationId): bool
     {

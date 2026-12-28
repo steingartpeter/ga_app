@@ -64,7 +64,7 @@ return static function (Suite $suite): void {
 
     $suite->integration('Zárolás csak BLOCKED helyre és csak zárolt állapottal indítható', static function (World $w) use ($block): void {
         $w->example();
-        foreach (['B', 'R'] as $target) {
+        foreach (['B', $w->zone()] as $target) {
             $w->refused(ErrorCode::LocationWrongType, $block($w, 5, 'A', $target));
         }
         $w->refused(ErrorCode::InvalidInput, $w->call(
@@ -75,16 +75,16 @@ return static function (Suite $suite): void {
         $w->refused(ErrorCode::WrongLocation, $w->call('warehouse_worker', 'confirmBlock', $task, 'Z2'));
     });
 
-    $suite->integration('Átvételkor sérült áru csak BLOCKED helyre vihető (3.7)', static function (World $w): void {
+    $suite->integration('A kolliból kivett sérült áru csak BLOCKED helyre könyvelhető, összerendelés nélkül (3.7)', static function (World $w): void {
         $owner = $w->owner('T1');
         $item = $w->item($owner, 'P-1');
-        foreach (['R' => 'RECEIVING', 'N' => 'NEW_PART', 'Z' => 'BLOCKED'] as $code => $type) {
+        foreach (['A' => 'STORAGE', 'N' => 'NEW_PART', 'Z' => 'BLOCKED'] as $code => $type) {
             $w->location($code, $type);
         }
-        $w->receive($owner, $item, 'R', 4, StockStatus::Damaged);
-        $w->refused(ErrorCode::InsufficientStock, $w->call('warehouse_worker', 'putAway', 'R', 'P-1', 4, 'N'));
-        $task = $w->do('trouble_shooter', 'startBlock', 'R', 'P-1', StockStatus::Damaged, 4, 'Z', StockStatus::Damaged);
-        $w->do('warehouse_worker', 'confirmBlock', $task->taskId, 'Z');
+        foreach (['A', 'N', $w->zone()] as $target) {
+            $w->refused(ErrorCode::LocationWrongType, $w->receiveCall($owner, $item, $target, 4, StockStatus::Damaged));
+        }
+        $w->receive($owner, $item, 'Z', 4, StockStatus::Damaged);
         Assert::same([[4, 0], null], [$w->stock($item, 'Z', 'DAMAGED'), $w->assignedTo($item)]);
     });
 
@@ -110,12 +110,10 @@ return static function (Suite $suite): void {
     $unassignedBlocked = static function (World $w): array {
         $owner = $w->owner('T1');
         $item = $w->item($owner, 'P-1');
-        foreach (['R' => 'RECEIVING', 'A' => 'STORAGE', 'N' => 'NEW_PART', 'Z' => 'BLOCKED'] as $code => $type) {
+        foreach (['A' => 'STORAGE', 'N' => 'NEW_PART', 'Z' => 'BLOCKED'] as $code => $type) {
             $w->location($code, $type);
         }
-        $w->receive($owner, $item, 'R', 6, StockStatus::Damaged);
-        $task = $w->do('trouble_shooter', 'startBlock', 'R', 'P-1', StockStatus::Damaged, 6, 'Z', StockStatus::Damaged);
-        $w->do('warehouse_worker', 'confirmBlock', $task->taskId, 'Z');
+        $w->receive($owner, $item, 'Z', 6, StockStatus::Damaged);
 
         return [$owner, $item];
     };
@@ -129,9 +127,7 @@ return static function (Suite $suite): void {
         Assert::same([1, null], [$w->task($task)['unblock_to_new_part'], $w->ownerOf('N')]);
         // Az úton lévő feloldás más tulajdonos elől foglalja a helyet.
         $t2 = $w->owner('T2');
-        $w->location('R2', 'RECEIVING');
-        $w->receive($t2, $w->item($t2, 'P-2'), 'R2', 1);
-        $w->refused(ErrorCode::LocationNotUsable, $w->call('warehouse_worker', 'putAway', 'R2', 'P-2', 1, 'N'));
+        $w->refused(ErrorCode::LocationNotUsable, $w->receiveCall($t2, $w->item($t2, 'P-2'), 'N', 1));
 
         $w->do('warehouse_worker', 'confirmUnblock', $task, 'N');
         Assert::same([null, [6, 0], $owner], [$w->assignedTo($item), $w->stock($item, 'N'), $w->ownerOf('N')]);
@@ -206,12 +202,12 @@ return static function (Suite $suite): void {
         Assert::same([40, 0], $w->stock($item, 'A'));
     });
 
-    $suite->integration('Foglalni csak a szabad mennyiséget lehet, átvételi helyről semmit', static function (World $w): void {
+    $suite->integration('AC-164 Foglalni csak a szabad mennyiséget lehet, a kolliban váró árut nem', static function (World $w): void {
         [$owner, $item] = $w->example();
         $w->refused(ErrorCode::InsufficientStock, $w->reserveCall($owner, $item, 11));
         $w->run($w->reserveCall($owner, $item, 10));
         $w->refused(ErrorCode::InsufficientStock, $w->reserveCall($owner, $item, 1));
-        $w->do('warehouse_worker', 'putAway', 'R', 'P-1', 1, 'A');
+        $w->run($w->unpackCall(1));
         $w->run($w->reserveCall($owner, $item, 1));
     });
 

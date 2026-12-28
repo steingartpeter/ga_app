@@ -23,7 +23,7 @@ return static function (Suite $suite): void {
         $w->atNewPart($owner, $item, 'N', 10);
 
         $w->refused(ErrorCode::ItemHasNoDimensions, $w->assignCall('N', 'P-1', 'L1'));
-        $w->do('trouble_shooter', 'recordDimensions', $item, new ItemDimensions(400, 300, 200, 2500));
+        $w->do('trouble_shooter', 'recordDimensions', $item, new ItemDimensions(400, 300, 200, 2500), null);
         $result = $w->run($w->assignCall('N', 'P-1', 'L1'));
 
         Assert::same([null, [10, 0], 'L1'], [$w->stock($item, 'N'), $w->stock($item, 'L1'), $w->assignedTo($item)]);
@@ -34,8 +34,8 @@ return static function (Suite $suite): void {
 
     $suite->integration('A méretek rögzítése és javítása naplózott, a régi és az új értékkel', static function (World $w): void {
         $item = $w->item($w->owner('T1'), 'P-1', measured: false);
-        $w->do('trouble_shooter', 'recordDimensions', $item, new ItemDimensions(400, 300, 200, 2500));
-        $w->do('trouble_shooter', 'recordDimensions', $item, new ItemDimensions(400, 300, 210, 2500));
+        $w->do('trouble_shooter', 'recordDimensions', $item, new ItemDimensions(400, 300, 200, 2500), null);
+        $w->do('trouble_shooter', 'recordDimensions', $item, new ItemDimensions(400, 300, 210, 2500), new ItemDimensions(400, 300, 200, 2500));
         Assert::same([[400, 300, 210, 2500]], array_map(
             array_values(...),
             $w->rows('SELECT length_mm, width_mm, height_mm, weight_g FROM items'),
@@ -53,6 +53,17 @@ return static function (Suite $suite): void {
             Assert::fails(ErrorCode::InvalidInput, static fn (): ItemDimensions => new ItemDimensions(...$values));
         });
     }
+
+    $suite->integration('Új méret legfeljebb 999 999 lehet; a határérték még rögzíthető', static function (World $w): void {
+        $item = $w->item($w->owner('T1'), 'P-1', measured: false);
+        foreach (range(0, 3) as $field) {
+            $values = [1, 1, 1, 1];
+            $values[$field] = 1_000_000;
+            $e = $w->refused(ErrorCode::InvalidInput, $w->call('trouble_shooter', 'recordDimensions', $item, new ItemDimensions(...$values), null));
+            Assert::contains('legfeljebb 999 999', $e->getMessage());
+        }
+        $w->do('trouble_shooter', 'recordDimensions', $item, new ItemDimensions(999_999, 1, 1, 999_999), null);
+    });
 
     $suite->integration('AC-79 NEW_PART készlet nem foglalható, akkor sem, ha a cikknek már van standard helye', static function (World $w): void {
         $owner = $w->owner('T1');
@@ -86,12 +97,9 @@ return static function (Suite $suite): void {
         }
         $w->do('trouble_shooter', 'releaseAssignment', $item, 'A', true);
         $w->do('admin', 'changeStatus', $item, ItemStatus::Active);
-        $w->location('R', 'RECEIVING');
         $w->location('N', 'NEW_PART');
-        $w->receive($owner, $item, 'R', 3);
-
-        $w->refused(ErrorCode::LocationWrongType, $w->call('warehouse_worker', 'putAway', 'R', 'P-1', 3, 'A'));
-        $w->do('warehouse_worker', 'putAway', 'R', 'P-1', 3, 'N');
+        $w->refused(ErrorCode::LocationWrongType, $w->receiveCall($owner, $item, 'A', 3));
+        $w->receive($owner, $item, 'N', 3);
         Assert::same([[3, 0], null], [$w->stock($item, 'N'), $w->assignedTo($item)]);
     });
 
@@ -117,10 +125,12 @@ return static function (Suite $suite): void {
     $suite->integration('Kijelölés csak NEW_PART helyről, szabad STORAGE helyre és nem kivezetett cikkre lehetséges', static function (World $w): void {
         [$owner, ] = $w->example();
         $item = $w->item($owner, 'P-2');
-        $w->location('R2', 'RECEIVING');
-        $w->receive($owner, $item, 'R2', 5);
-        $w->refused(ErrorCode::LocationWrongType, $w->assignCall('R2', 'P-2', 'B'));
+        $w->receive($owner, $item, 'Z', 5, StockStatus::Damaged);
+        $w->refused(ErrorCode::LocationWrongType, $w->assignCall('Z', 'P-2', 'B'));
         $w->atNewPart($owner, $item, 'N', 5);
+        // Létező, de nem ezen a helyen álló cikk.
+        $w->item($owner, 'P-3');
+        $w->refused(ErrorCode::WrongItem, $w->assignCall('N', 'P-3', 'B'));
         $w->location('N2', 'NEW_PART');
         foreach (['A' => ErrorCode::LocationNotFree, 'N2' => ErrorCode::LocationWrongType, 'Z' => ErrorCode::LocationWrongType] as $target => $code) {
             $w->refused($code, $w->assignCall('N', 'P-2', $target));
@@ -146,9 +156,7 @@ return static function (Suite $suite): void {
     $suite->integration('NEW_PART helyen két tulajdonos áruja nem állhat, és a másik nem derül ki (3.8)', static function (World $w): void {
         [$t1, $t2] = [$w->owner('T1'), $w->owner('T2')];
         $w->atNewPart($t1, $w->item($t1, 'P-1'), 'N', 1);
-        $w->location('R2', 'RECEIVING');
-        $w->receive($t2, $w->item($t2, 'P-1'), 'R2', 1);
-        $e = $w->refused(ErrorCode::LocationNotUsable, $w->call('warehouse_worker', 'putAway', 'R2', 'P-1', 1, 'N'));
+        $e = $w->refused(ErrorCode::LocationNotUsable, $w->receiveCall($t2, $w->item($t2, 'P-1'), 'N', 1));
         Assert::notContains('T1', $e->getMessage() . json_encode($e->details));
     });
 

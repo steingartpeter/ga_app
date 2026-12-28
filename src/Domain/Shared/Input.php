@@ -52,6 +52,14 @@ final class Input
         }
     }
 
+    public static function assertAtMost(int $value, int $max, string $label): void
+    {
+        if ($value > $max) {
+            $limit = number_format($max, 0, ',', ' ');
+            throw new ValidationException(ErrorCode::InvalidInput, "{$label}: legfeljebb {$limit} lehet.");
+        }
+    }
+
     private static function assertLength(string $text, string $label, int $maxLength): void
     {
         if (mb_strlen($text, 'UTF-8') > $maxLength) {

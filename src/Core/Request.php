@@ -188,6 +188,16 @@ final readonly class Request
         return $this->json()->bool($name);
     }
 
+    public function optionalBool(string $name): ?bool
+    {
+        return $this->json()->optionalBool($name);
+    }
+
+    public function nullableObject(string $name): ?JsonObject
+    {
+        return $this->json()->nullableObject($name);
+    }
+
     /** @return list<string> */
     public function strings(string $name): array
     {

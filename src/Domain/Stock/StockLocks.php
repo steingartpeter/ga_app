@@ -21,7 +21,7 @@ use LogicException;
  * Két sor a kapu: a tárhelyé (ki használhatja a helyet) és a cikké (jelzések, feladatok,
  * összerendelés, készlet). Minden író mindkettőt zárolja, ezért a kapuk utáni olvasás végleges.
  */
-final readonly class StockLocks
+final readonly class StockLocks implements StockState
 {
     public function __construct(
         private LocationRepository $locations,
@@ -132,6 +132,16 @@ final readonly class StockLocks
         }
 
         return $items;
+    }
+
+    public function isAssigned(int $locationId): bool
+    {
+        return $this->assignments->lockExistsForLocation($locationId);
+    }
+
+    public function hasStockAt(int $locationId): bool
+    {
+        return $this->stock->lockExistsAtLocation($locationId);
     }
 
     /**

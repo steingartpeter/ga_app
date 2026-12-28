@@ -9,7 +9,6 @@ use App\Domain\User\BcryptHasher;
 use App\Domain\User\UserServices;
 use Tests\Support\Assert;
 use Tests\Support\Browser;
-use Tests\Support\Call;
 use Tests\Support\CountingHasher;
 use Tests\Support\DatabaseCall;
 use Tests\Support\Environment;
@@ -250,7 +249,7 @@ return static function (Suite $suite): void {
         $w->example();
         $id = $web->account('dolgozo', ['warehouse_worker']);
         $b = $web->loggedIn('dolgozo', 'mobile');
-        $call = new Call($web->actor($id), 'putAway', ['R', 'P-1', 10, 'A'], Call::newRequestId());
+        $call = $w->unpackCall(10)->by($web->actor($id));
         // Az első küldés könyvelődik, de a válasza elveszik; mire a dolgozó ismétli, a munkamenet lejárt.
         $first = $w->run($call)->toArray();
         $web->clock->advance('61 minutes');

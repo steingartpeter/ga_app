@@ -37,13 +37,10 @@ return static function (Suite $suite): void {
         $start($w);
         $owner = $w->ownerOf('A');
         $w->atNewPart($owner, $w->item($owner, 'P-2'), 'N', 5);
-        $w->location('R2', 'RECEIVING');
-        $w->receive($owner, $w->item($owner, 'P-3'), 'R2', 5, StockStatus::Damaged);
+        $w->receive($owner, $w->item($owner, 'P-3'), 'Z', 5, StockStatus::Damaged);
         $other = $w->stocked($owner, 'P-4', 'D', 5);
         $w->refused(ErrorCode::LocationNotFree, $w->assignCall('N', 'P-2', 'B'));
         $w->refused(ErrorCode::LocationNotFree, $w->call('warehouse_manager', 'startTransfer', $other, 'B'));
-        $block = $w->do('trouble_shooter', 'startBlock', 'R2', 'P-3', StockStatus::Damaged, 5, 'Z', StockStatus::Damaged);
-        $w->do('warehouse_worker', 'confirmBlock', $block->taskId, 'Z');
         $w->refused(
             ErrorCode::LocationWrongType,
             $w->call('trouble_shooter', 'startUnblock', 'Z', 'P-3', StockStatus::Damaged, 5, 'B'),
@@ -90,11 +87,11 @@ return static function (Suite $suite): void {
 
     $suite->integration('AC-27 Eltérő darabszám: a teljes mennyiség kerül át, az eltérésről leltárkérés készül', static function (World $w) use ($confirm): void {
         [, $item] = $w->example();
-        $task = $w->resolveNoFit();
+        $task = $w->resolveNoFit(20);
         $w->pickUp($task);
-        $result = $w->run($confirm($w, $task, found: 97));
-        Assert::same([100, 30], $w->stock($item, 'B'));
-        Assert::same(97, $w->task($task)['found_quantity']);
+        $result = $w->run($confirm($w, $task, found: 57));
+        Assert::same([60, 30], $w->stock($item, 'B'));
+        Assert::same(57, $w->task($task)['found_quantity']);
         $request = $w->rows('SELECT * FROM count_requests')[0];
         Assert::same(
             [$result->countRequestId, $w->locations['B'], $item, 'TRANSFER_DIFFERENCE', $task],
@@ -125,7 +122,13 @@ return static function (Suite $suite): void {
     $suite->integration('Megkezdett áthelyezést másik dolgozó átvehet (3.4)', static function (World $w) use ($start, $confirm): void {
         $task = $start($w, true);
         $second = $w->actorLimitedTo($w->ownerOf('A'));
-        $w->run($w->call('warehouse_worker', 'pickUpTransfer', $task, 'A')->by($second));
+        $taken = $w->refused(ErrorCode::TaskTaken, $w->call('warehouse_worker', 'pickUpTransfer', $task, 'A')->by($second));
+        $name = $w->column('SELECT display_name FROM users WHERE id = ?', [$w->actor('warehouse_worker')->userId])[0];
+        Assert::same(['executor_name' => $name], $taken->details);
+        Assert::contains($name, $taken->getMessage());
+        // A saját feladat megerősítés nélkül is újra felvehető.
+        $w->pickUp($task);
+        $w->run($w->call('warehouse_worker', 'pickUpTransfer', $task, 'A', true)->by($second));
         Assert::same(['IN_PROGRESS', $second->userId], [$w->task($task)['status'], $w->task($task)['executor_id']]);
         Assert::same(1, $w->count('audit_log', "action = 'transfer.take_over'"));
         $w->run($confirm($w, $task)->by($second));
@@ -205,8 +208,8 @@ return static function (Suite $suite): void {
 
     $suite->integration('Nyitott áthelyezés alatt a cikk más mozgása és második áthelyezése tiltott', static function (World $w) use ($start): void {
         $item = (int) $w->task($start($w))['item_id'];
-        $w->refused(ErrorCode::ItemInTransfer, $w->call('warehouse_worker', 'putAway', 'R', 'P-1', 5, 'A'));
-        $w->refused(ErrorCode::ItemInTransfer, $w->call('warehouse_worker', 'reportNoFit', 'R', 'P-1', 5));
+        $w->refused(ErrorCode::ItemInTransfer, $w->unpackCall(5));
+        $w->refused(ErrorCode::ItemInTransfer, $w->call('warehouse_worker', 'reportNoFit', $w->openPackage, 'P-1', 5));
         $w->refused(ErrorCode::ItemInTransfer, $w->call('warehouse_manager', 'startTransfer', $item, 'C'));
         $w->refused(ErrorCode::ItemInTransfer, $w->call(
             'trouble_shooter', 'startBlock', 'A', 'P-1', StockStatus::Available, 5, 'Z', StockStatus::Damaged,

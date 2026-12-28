@@ -54,6 +54,22 @@ final readonly class JsonObject
         return is_bool($value) ? $value : throw self::invalid($this->path . $name);
     }
 
+    public function optionalBool(string $name): ?bool
+    {
+        return ($this->data[$name] ?? null) === null ? null : $this->bool($name);
+    }
+
+    /** Beágyazott objektum, amelyet a kérésnek meg kell adnia, de null is lehet; itt a hiány hiba. */
+    public function nullableObject(string $name): ?self
+    {
+        $value = $this->data[$name] ?? null;
+        if (!array_key_exists($name, $this->data) || ($value !== null && (!is_array($value) || array_is_list($value)))) {
+            throw self::invalid($this->path . $name);
+        }
+
+        return $value === null ? null : new self($value, "{$this->path}{$name}.");
+    }
+
     /** @return list<string> */
     public function strings(string $name): array
     {

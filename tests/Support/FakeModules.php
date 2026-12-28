@@ -80,9 +80,19 @@ final class FakeModules implements PickingGateway, OrderGateway, InboundGateway,
         return $this->inbound->itemsOnPackage($packageId, $itemIds);
     }
 
-    public function lockForReceipt(int $packageId, int $itemId, int $quantity, bool $surplusConfirmed): bool
+    public function isAdvised(int $packageId, int $itemId): ?bool
     {
-        return $this->inbound->lockForReceipt($packageId, $itemId, $quantity, $surplusConfirmed);
+        return $this->inbound->isAdvised($packageId, $itemId);
+    }
+
+    public function lockForReceipt(int $packageId, int $itemId, int $quantity, bool $surplusConfirmed): void
+    {
+        $this->inbound->lockForReceipt($packageId, $itemId, $quantity, $surplusConfirmed);
+    }
+
+    public function lockForNoFit(int $packageId, int $itemId): void
+    {
+        $this->inbound->lockForNoFit($packageId, $itemId);
     }
 
     public function recordReceipt(int $packageId, int $itemId, int $operationId, int $quantity, StockStatus $status): int

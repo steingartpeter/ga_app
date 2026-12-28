@@ -18,9 +18,9 @@ return static function (Suite $suite): void {
     /** Lezárt avizó egy átvett tétellel. @return array<string, mixed> az outbox sora */
     $closed = static function (World $w, ?int $ownerId = null, string $number = 'P-1'): array {
         $ownerId ??= $w->owner('T1');
-        isset($w->locations["R-{$ownerId}"]) || $w->location("R-{$ownerId}", 'RECEIVING');
+        isset($w->locations["N-{$ownerId}"]) || $w->location("N-{$ownerId}", 'NEW_PART');
         $item = $w->column('SELECT id FROM items WHERE owner_id = ? AND item_number = ?', [$ownerId, $number])[0] ?? $w->item($ownerId, $number);
-        $w->receive($ownerId, $item, "R-{$ownerId}", 5);
+        $w->receive($ownerId, $item, "N-{$ownerId}", 5);
 
         return $w->rows('SELECT * FROM outbox_messages ORDER BY id DESC LIMIT 1')[0];
     };
@@ -30,12 +30,13 @@ return static function (Suite $suite): void {
 
     $suite->integration('Visszajelzés: tartalom, fejléc, sérült áru, képletnek látszó szöveg és állandó fájlnév', static function (World $w): void {
         $owner = $w->owner('T1');
-        $w->location('R', 'RECEIVING');
+        $w->location('N', 'NEW_PART');
+        $w->location('Z', 'BLOCKED');
         $id = $w->package($owner, [[$w->item($owner, '=1+1'), 12], [$w->item($owner, 'P;"2'), 3]]);
-        $w->do('warehouse_worker', 'receive', $id, '=1+1', 'R', 12);
-        $w->do('warehouse_worker', 'receive', $id, '=1+1', 'R', 1, StockStatus::Damaged, true);
+        $w->do('warehouse_worker', 'receive', $id, '=1+1', 'N', 12);
+        $w->do('warehouse_worker', 'receive', $id, '=1+1', 'Z', 1, StockStatus::Damaged, true);
         $notice = $w->noticeOf($id);
-        $w->do('warehouse_worker', 'finishReceiving', $w->shipmentOf($id));
+        $w->finishShipment($w->shipmentOf($id));
         $w->do('warehouse_manager', 'closeDiscrepancy', $notice, 'Rendben');
         [$row] = $w->rows('SELECT * FROM outbox_messages');
         [$closedAt] = $w->column("SELECT DATE_FORMAT(closed_at, '%Y-%m-%dT%H:%i:%sZ') FROM inbound_notices");

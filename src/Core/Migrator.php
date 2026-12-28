@@ -111,7 +111,7 @@ final class Migrator
                 $this->forget($version);
                 throw new MigrationException(
                     "A(z) {$file['name']} migráció hibára futott, az adatbázist nem változtatta meg. "
-                    . "Javítás után futtasd újra.\nMySQL: {$e->getMessage()}",
+                    . 'Javítás után futtasd újra.' . self::hint($file['sql']) . "\nMySQL: {$e->getMessage()}",
                     previous: $e,
                 );
             }
@@ -123,6 +123,12 @@ final class Migrator
         }
 
         $this->markApplied($version);
+    }
+
+    /** A fájl „-- Hiba esetén: …” megjegyzése: a kezelő teendője, ha a meglévő adat nem felel meg az új szabálynak. */
+    private static function hint(string $sql): string
+    {
+        return preg_match('/^-- Hiba esetén: (.+)$/m', $sql, $match) === 1 ? "\nLehetséges ok: {$match[1]}" : '';
     }
 
     /**
