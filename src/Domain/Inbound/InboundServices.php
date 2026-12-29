@@ -152,6 +152,7 @@ final readonly class InboundServices
                     new UsableLocations($stockQueries, $stockRules),
                     $locations,
                 ),
+                $owners,
             ),
         );
     }

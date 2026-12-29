@@ -39,7 +39,7 @@ return static function (Suite $suite): void {
     $routes = static fn (World $w): array => array_values(array_filter(
         $w->web()->http->router->routes(),
         static fn (Route $r): bool
-            => preg_match('~\A/api/(stock|locations|putaway|putaways|new-parts|items|assignments|no-fit-reports|transfers)(/|\z)~', $r->pattern) === 1,
+            => preg_match('~\A/api/(stock|locations|putaway|putaways|new-parts|items/\{id\}|assignments|no-fit-reports|transfers)(/|\z)~', $r->pattern) === 1,
     ));
     /** Az olvasott akadály és az írás hibája kódban, szövegben és részletekben azonos. */
     $sameError = static function (?array $obstacle, Response $response, string $case): void {

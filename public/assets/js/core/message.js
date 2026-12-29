@@ -59,10 +59,32 @@ const NOTICES = {
     'user-unlocked': 'A zárolás feloldva, a felhasználó újra beléphet.',
     'user-deactivated': 'A felhasználó inaktív, és minden eszközén kilépett.',
     'user-reactivated': 'A felhasználó újra aktív.',
+    'notice-closed': 'Az eltérést lezárta. A tulajdonos a tényleges mennyiségekről kap visszajelzést.',
+    'notice-reopened': 'Az avizó újra folyamatban van, az átvétel a raktári felületen folytatható.',
+    'notice-cancelled': 'A kézi avizót megszüntette.',
+    'shipment-closed': 'A meg nem érkezett szállítmányt lezárta.',
+    'shipment-cancelled': 'A szállítmányt visszavonta.',
+    'goods-resolved': 'Az ismeretlen áru jelzését lezárta.',
+    'package-added': 'A kollit felvette az avizóra.',
+    'line-added': 'A tételt felvette a kollira.',
+    'receipt-corrected': 'Az átvételt a valós darabszámra javította.',
+    'receipt-count': 'Készletmozgás nem történt, leltárkérés készült.',
+    'pending-recorded': 'A művelet rögzítve van.',
+    'file-restarted': 'A fájl a következő ütemezett futáskor kerül sorra.',
+    'file-rejected': 'A fájlt elvetette.',
+    'item-created-restart': 'A cikket felvette. Ha minden hiányzó cikk megvan, indítsa újra a fájlt.',
+    'item-created-wait': 'A cikket felvette. A fájlt az adminisztrátor indítja újra.',
+};
+const WARNINGS = {
+    'already-changed': 'Az állapot közben megváltozott, ezért a művelet már nem végezhető el. A friss adatok láthatók.',
+    'possibly-done': 'Az előző küldés végbemehetett. A friss állapot látható.',
 };
 
+/** A cím a visszajelzés kulcsával; a többi paramétere megmarad, a korábbi kulcs lecserélődik. */
 export function withNotice(path, notice) {
-    return `${path}?notice=${notice}`;
+    const url = new URL(path, location.origin);
+    url.searchParams.set('notice', notice);
+    return url.pathname + url.search;
 }
 
 export function showNotice() {
@@ -75,5 +97,7 @@ export function showNotice() {
     history.replaceState(null, '', url);
     if (Object.hasOwn(NOTICES, notice)) {
         showMessage(document.getElementById('page-message'), NOTICES[notice], { kind: 'success' });
+    } else if (Object.hasOwn(WARNINGS, notice)) {
+        showMessage(document.getElementById('page-message'), WARNINGS[notice], { kind: 'warning' });
     }
 }

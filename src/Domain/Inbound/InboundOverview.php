@@ -9,10 +9,13 @@ use App\Domain\Shared\ErrorCode;
 use App\Domain\Shared\Input;
 use App\Domain\Shared\NotFoundException;
 use App\Domain\Shared\Page;
+use App\Domain\Shared\ValidationException;
 use App\Domain\Stock\PackageItemFinder;
 use App\Domain\Stock\ReceiptTargets;
+use App\Domain\Tenant\OwnerRepository;
 use App\Domain\User\Actor;
 use App\Domain\User\Permission;
+use App\Interface\Parser\FileErrorCode;
 
 /**
  * Lekérdezések a felülethez, tulajdonosi szűréssel. Közös szállítmányból és fájlból mindenki csak a látható
@@ -28,6 +31,7 @@ final readonly class InboundOverview
         private NoticeRepository $notices,
         private PackageItemFinder $packageItems,
         private ReceiptTargets $targets,
+        private OwnerRepository $tenants,
     ) {
     }
 
@@ -123,7 +127,7 @@ final readonly class InboundOverview
         return self::withoutHiddenText($owners, 'closing_note', $notice)[0] + [
             'packages' => $this->queries->packagesOfNotice($owners, $noticeId),
             'unknown_goods' => array_values(array_filter(
-                $this->queries->unknownGoods($owners, $notice['shipment_id'], false),
+                $this->unknownGoods($owners, $notice['shipment_id'], false),
                 static fn (array $goods): bool => $goods['notice_id'] === $noticeId,
             )),
         ];
@@ -201,9 +205,10 @@ final readonly class InboundOverview
     /**
      * A szállítmány eltérései: a befejezés előtti figyelmeztetéshez és az eltérések lezárásához.
      *
+     * @param bool $withResolvedGoods a már lezárt ismeretlenáru-jelzések is
      * @return array{missing_packages: list<array<string, mixed>>, packages_not_done: list<array<string, mixed>>, packages_without_stock: list<array<string, mixed>>, lines: list<array<string, mixed>>, unknown_goods: list<array<string, mixed>>}
      */
-    public function differences(Actor $actor, int $shipmentId): array
+    public function differences(Actor $actor, int $shipmentId, bool $withResolvedGoods = false): array
     {
         $owners = self::owners($actor);
         if ($this->queries->noticesOf($owners, [$shipmentId]) === []) {
@@ -218,7 +223,7 @@ final readonly class InboundOverview
                 $actor,
                 $this->withoutCountPending($this->queries->differingLines($owners, $shipmentId)),
             ),
-            'unknown_goods' => $this->queries->unknownGoods($owners, $shipmentId, true),
+            'unknown_goods' => $this->unknownGoods($owners, $shipmentId, !$withResolvedGoods),
         ];
     }
 
@@ -226,16 +231,55 @@ final readonly class InboundOverview
     public function files(Actor $actor, ?InboundFileStatus $status = null, Page $page = new Page()): array
     {
         $owners = self::owners($actor);
-        $files = $this->queries->files($owners, $status, $page);
-        $affected = [];
-        foreach ($this->queries->ownersOfFiles($owners, array_column($files, 'id')) as $owner) {
-            $affected[$owner['file_id']][] = ['id' => $owner['id'], 'code' => $owner['code'], 'name' => $owner['name']];
-        }
 
-        return array_map(
-            static fn (array $file): array => $file + ['owners' => $affected[$file['id']] ?? []],
-            self::withoutHiddenText($owners, 'rejection_reason', ...$files),
-        );
+        return $this->withFileOwners($owners, $this->queries->files($owners, $status, $page));
+    }
+
+    /**
+     * Egy lap a fájlok listájából, a szűrésnek megfelelők számával.
+     *
+     * @return array{files: list<array<string, mixed>>, page: int, size: int, total: int}
+     */
+    public function filePage(Actor $actor, ?InboundFileStatus $status = null, Page $page = new Page()): array
+    {
+        return [
+            'files' => $this->files($actor, $status, $page),
+            'page' => $page->number,
+            'size' => $page->size,
+            'total' => $this->queries->countFiles(self::owners($actor), $status),
+        ];
+    }
+
+    /** Látja-e a felhasználó a fájlt. */
+    public function canSeeFile(Actor $actor, int $fileId): bool
+    {
+        return $this->queries->file($actor->visibleOwnerIds(), $fileId) !== null;
+    }
+
+    /**
+     * Egy fájl a tulajdonosaival és egy lapnyi hibájával. A new_item az ismeretlen cikk felvételéhez kitölthető adat,
+     * ha a felhasználó a tulajdonoshoz cikket vehet fel; egyébként null.
+     *
+     * @return array<string, mixed>
+     */
+    public function file(Actor $actor, int $fileId, Page $page = new Page()): array
+    {
+        $file = $this->fileErrors($actor, $fileId, $page);
+        $owners = self::owners($actor);
+        $unknown = array_any($file['errors'], static fn (array $e): bool => $e['code'] === FileErrorCode::ItemUnknown->value);
+        $manageable = $unknown ? array_column($this->tenants->active($actor->itemOwnerIds()), 'id') : [];
+
+        return [
+            'errors' => [
+                'rows' => array_map(
+                    static fn (array $error): array => $error + ['new_item' => self::newItem($error, $manageable)],
+                    $file['errors'],
+                ),
+                'page' => $page->number,
+                'size' => $page->size,
+                'total' => $this->queries->countFileErrors($owners, $fileId),
+            ],
+        ] + $this->withFileOwners($owners, [$file])[0];
     }
 
     /** Egy fájl hibái, a korábbi próbálkozásoké is. @return array<string, mixed> */
@@ -254,6 +298,51 @@ final readonly class InboundOverview
         $actor->requireAny(Permission::StockView, Permission::StockViewAll);
 
         return $actor->visibleOwnerIds();
+    }
+
+    /** @param list<int>|null $owners @param list<array<string, mixed>> $files @return list<array<string, mixed>> */
+    private function withFileOwners(?array $owners, array $files): array
+    {
+        $affected = [];
+        foreach ($this->queries->ownersOfFiles($owners, array_column($files, 'id')) as $owner) {
+            $affected[$owner['file_id']][] = ['id' => $owner['id'], 'code' => $owner['code'], 'name' => $owner['name']];
+        }
+
+        return array_map(
+            static fn (array $file): array => $file + ['owners' => $affected[$file['id']] ?? []],
+            self::withoutHiddenText($owners, 'rejection_reason', ...$files),
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $error
+     * @param list<int> $manageable akikhez a felhasználó cikket vehet fel
+     * @return array{owner_id: int, item_number: string}|null
+     */
+    private static function newItem(array $error, array $manageable): ?array
+    {
+        if ($error['code'] !== FileErrorCode::ItemUnknown->value || !in_array($error['owner_id'], $manageable, true)) {
+            return null;
+        }
+        try {
+            return [
+                'owner_id' => $error['owner_id'],
+                'item_number' => Input::itemNumber($error['received_value'] ?? ''),
+            ];
+        } catch (ValidationException) {
+            // A kapott érték cikkszámnak nem használható.
+            return null;
+        }
+    }
+
+    /** @param list<int>|null $owners @return list<array<string, mixed>> */
+    private function unknownGoods(?array $owners, int $shipmentId, bool $onlyOpen): array
+    {
+        return self::withoutHiddenText(
+            $owners,
+            'resolution_note',
+            ...$this->queries->unknownGoods($owners, $shipmentId, $onlyOpen),
+        );
     }
 
     /**

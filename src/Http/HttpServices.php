@@ -18,6 +18,8 @@ use App\Domain\User\PasswordHasher;
 use App\Domain\User\UserServices;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BlockingController;
+use App\Http\Controllers\InboundFileController;
+use App\Http\Controllers\ItemController;
 use App\Http\Controllers\NewPartController;
 use App\Http\Controllers\NoFitReportController;
 use App\Http\Controllers\NoticeController;
@@ -46,24 +48,25 @@ final readonly class HttpServices
     ) {
     }
 
-    /** @param array<string, mixed> $config */
+    /** @param array<string, mixed> $config @param string $views az oldalak sablonjai; a hibaoldalé mindig az alkalmazásé */
     public static function create(
         PDO $pdo,
         #[SensitiveParameter] array $config,
         Clock $clock = new SystemClock(),
         ?PasswordHasher $hasher = null,
+        string $views = self::VIEWS,
     ): self {
         $users = UserServices::create($pdo, $config, $clock, $hasher);
         $warehouse = new WarehouseServices($pdo, $config);
         $sessions = new SessionManager("{$config['storage_root']}/sessions", $clock);
-        $view = self::view();
+        $view = new View($views, self::assets());
         $router = new Router();
         $returnPath = new ReturnPath($router);
         Routes::register(
             $router,
             new AuthController($users->auth, $sessions, $returnPath, $config['security']['trusted_proxies']),
             new UserController($users->users, $users->overview),
-            new PageController($view, $users->overview, $returnPath),
+            new PageController($view, $users->overview, $returnPath, $warehouse),
             new RequestController(new RequestExecutor(new TransactionManager($pdo), new RequestRepository($pdo))),
             new ShipmentController($warehouse),
             new PackageController($warehouse),
@@ -73,6 +76,8 @@ final readonly class HttpServices
             new NoFitReportController($warehouse),
             new TransferController($warehouse),
             new BlockingController($warehouse),
+            new InboundFileController($warehouse),
+            new ItemController($warehouse),
         );
         $errors = self::errors(new Logger("{$config['storage_root']}/logs", 'web'));
 

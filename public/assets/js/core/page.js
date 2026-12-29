@@ -9,8 +9,8 @@ export const LOGOUT_UNKNOWN = 'Hiba történt, ezért lehet, hogy még be van je
 
 /**
  * Minden oldal közös indítása.
- * @param {{onPendingSettled?: () => void}} options onPendingSettled: egy korábbról maradt függő művelet eredménye megvan;
- *     a képernyő töltse be újra az adatait
+ * @param {{onPendingSettled?: (result: {data?: object, error?: Error}) => void}} options onPendingSettled: egy korábbról
+ *     maradt függő művelet eredménye megvan; a képernyő töltse be újra az adatait
  */
 export function startPage({ onPendingSettled } = {}) {
     // A böngésző memóriájából visszahozott oldal elavult lehet, vagy már másé a munkamenet.

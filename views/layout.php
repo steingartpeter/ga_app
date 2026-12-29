@@ -49,7 +49,7 @@ $menu = $isLimited ? [] : array_filter(
 <?php if ($menu !== []): ?>
     <nav class="main-nav" aria-label="Főmenü">
 <?php foreach ($menu as $item): ?>
-        <a href="<?= e($item['path']) ?>"<?= $template === 'desktop' . $item['path'] ? ' aria-current="page"' : '' ?>><?= e($item['label']) ?></a>
+        <a href="<?= e($item['path']) ?>"<?= $template === ($item['template'] ?? 'desktop' . $item['path']) ? ' aria-current="page"' : '' ?>><?= e($item['label']) ?></a>
 <?php endforeach; ?>
     </nav>
 <?php endif; ?>

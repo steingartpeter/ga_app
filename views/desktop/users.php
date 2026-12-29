@@ -9,13 +9,6 @@ declare(strict_types=1);
  */
 $roleNames = array_column($options['roles'], 'name', 'code');
 $isFiltered = $filter['q'] !== null || $filter['status'] !== null;
-$lastPage = max(1, (int) ceil($list['total'] / $list['size']));
-$first = ($list['page'] - 1) * $list['size'] + 1;
-$pageUrl = static fn (int $page): string => '/users?' . http_build_query(
-    array_filter($filter, static fn (?string $value): bool => $value !== null) + ['size' => $list['size'], 'page' => $page],
-);
-$sizes = array_unique([25, 50, 100, 200, $list['size']]);
-sort($sizes);
 ?>
 <div class="toolbar">
     <form class="filters" method="get" action="/users" role="search">
@@ -31,14 +24,7 @@ sort($sizes);
                 <option value="INACTIVE"<?= $filter['status'] === 'INACTIVE' ? ' selected' : '' ?>>Inaktív</option>
             </select>
         </div>
-        <div class="field">
-            <label for="size">Sor laponként</label>
-            <select id="size" name="size">
-<?php foreach ($sizes as $size): ?>
-                <option<?= $size === $list['size'] ? ' selected' : '' ?>><?= e($size) ?></option>
-<?php endforeach; ?>
-            </select>
-        </div>
+<?php require __DIR__ . '/page_size.php'; ?>
         <button type="submit" class="button-secondary">Szűrés</button>
 <?php if ($isFiltered): ?>
         <a class="button button-secondary" href="/users">Szűrők törlése</a>
@@ -47,10 +33,7 @@ sort($sizes);
     <button type="button" id="new-user" data-needs-js disabled>Új felhasználó</button>
 </div>
 
-<?php if ($list['users'] === []): ?>
-<p class="message"><?= $list['total'] > 0 ? 'Ezen a lapon már nincs felhasználó.' : 'Nincs a szűrésnek megfelelő felhasználó.' ?>
-<?php if ($list['total'] > 0): ?> <a href="<?= e($pageUrl(1)) ?>">Első lap</a><?php endif; ?></p>
-<?php else: ?>
+<?php if ($list['users'] !== []): ?>
 <div class="table-scroll" role="region" aria-label="Felhasználók táblázata" tabindex="0">
     <table>
         <thead>
@@ -75,21 +58,14 @@ sort($sizes);
         </tbody>
     </table>
 </div>
-<nav class="pager" aria-label="Lapozás">
-    <p>Összesen <?= e($list['total']) ?> felhasználó, ebből látható: <?= e($first) ?>–<?= e($first + count($list['users']) - 1) ?>.</p>
-<?php if ($lastPage > 1): ?>
-    <p class="pager-links">
-<?php if ($list['page'] > 1): ?>
-        <a class="button button-secondary" rel="prev" href="<?= e($pageUrl($list['page'] - 1)) ?>">Előző lap</a>
 <?php endif; ?>
-        <span><?= e($list['page']) ?>. lap / <?= e($lastPage) ?></span>
-<?php if ($list['page'] < $lastPage): ?>
-        <a class="button button-secondary" rel="next" href="<?= e($pageUrl($list['page'] + 1)) ?>">Következő lap</a>
-<?php endif; ?>
-    </p>
-<?php endif; ?>
-</nav>
-<?php endif; ?>
+<?php
+$pager = [
+    'path' => '/users', 'query' => $filter, 'list' => $list, 'count' => count($list['users']),
+    'noun' => 'felhasználó', 'empty' => 'Nincs a szűrésnek megfelelő felhasználó.',
+];
+require __DIR__ . '/pager.php';
+?>
 
 <dialog id="new-user-dialog" class="dialog dialog-wide" aria-labelledby="new-user-title">
     <h2 id="new-user-title">Új felhasználó</h2>

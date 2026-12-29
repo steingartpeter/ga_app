@@ -9,9 +9,14 @@ use App\Core\Response;
 use App\Core\SessionManager;
 use App\Core\Surface;
 use App\Core\View;
+use App\Domain\Inbound\NoticeStatus;
+use App\Domain\Shared\Page;
 use App\Domain\User\UserOverview;
 use App\Http\Context;
+use App\Http\OfficeInboundJson;
+use App\Http\ReceivingJson;
 use App\Http\ReturnPath;
+use App\Http\WarehouseServices;
 
 /** HTML-oldalak. A képernyők a views mappában készülnek; adatot a JSON-végpontok módosítanak. */
 final readonly class PageController
@@ -20,6 +25,7 @@ final readonly class PageController
         private View $view,
         private UserOverview $overview,
         private ReturnPath $returnPath,
+        private WarehouseServices $warehouse,
     ) {
     }
 
@@ -66,6 +72,88 @@ final readonly class PageController
             'options' => $this->overview->options($context->user()->actor),
         ]);
     }
+
+    // ---------------------------------------------------------------- Irodai beérkeztetés
+
+    public function inbound(Context $context): Response
+    {
+        return $this->show($context, 'desktop/inbound', 'Beérkezések', [
+            'list' => ShipmentController::listFrom($this->warehouse, $context),
+            'filter' => [
+                'status' => array_map(
+                    static fn (NoticeStatus $status): string => $status->value,
+                    ShipmentController::statuses($context->request->queryString('status')),
+                ),
+                'q' => $context->request->queryString('q'),
+            ],
+        ]);
+    }
+
+    public function inboundPending(Context $context): Response
+    {
+        return $this->show($context, 'desktop/inbound-pending', 'Beérkezett, betárolásra vár', [
+            'list' => PackageController::pendingItemsFrom($this->warehouse, $context),
+        ]);
+    }
+
+    public function inboundShipment(Context $context): Response
+    {
+        $overview = $this->warehouse->inbound()->overview;
+        [$actor, $id] = [$context->user()->actor, $context->parameters['id']];
+
+        return $this->show($context, 'desktop/inbound-shipment', 'Szállítmány', [
+            'shipment' => OfficeInboundJson::shipment($overview->shipment($actor, $id)),
+            'differences' => OfficeInboundJson::differences($overview->differences($actor, $id, withResolvedGoods: true)),
+        ]);
+    }
+
+    public function inboundPackage(Context $context): Response
+    {
+        $overview = $this->warehouse->inbound()->overview;
+        [$actor, $id] = [$context->user()->actor, $context->parameters['id']];
+
+        return $this->show($context, 'desktop/inbound-package', 'Kolli', [
+            'package' => OfficeInboundJson::package($overview->package($actor, $id)),
+            'receipts' => ReceivingJson::receipts($overview->receipts($actor, $id))['receipts'],
+        ]);
+    }
+
+    public function inboundFiles(Context $context): Response
+    {
+        $status = InboundFileController::status($context->request);
+
+        return $this->show($context, 'desktop/inbound-files', 'Importfájlok', [
+            'list' => OfficeInboundJson::filePage($this->warehouse->inbound()->overview->filePage(
+                $context->user()->actor,
+                $status,
+                self::pageOf($context),
+            )),
+            'filter' => ['status' => $status?->value],
+        ]);
+    }
+
+    public function inboundFile(Context $context): Response
+    {
+        return $this->show($context, 'desktop/inbound-file', 'Importfájl', [
+            'file' => OfficeInboundJson::file($this->warehouse->inbound()->overview->file(
+                $context->user()->actor,
+                $context->parameters['id'],
+                self::pageOf($context),
+            )),
+        ]);
+    }
+
+    public function newItem(Context $context): Response
+    {
+        $owners = $this->warehouse->stock()->itemOwners->all($context->user()->actor);
+
+        return $this->show($context, 'desktop/item-new', 'Új cikk felvétele', [
+            'owners' => $owners,
+            'prefill' => ItemController::prefill($this->warehouse, $context, $owners),
+        ]);
+    }
+
+    // ---------------------------------------------------------------- Raktár
 
     /*
      * A raktári oldalak csak keretek: adatot nem kérdeznek le, ezért nem létező azonosítónál is megjelennek. A 404-et a
@@ -161,6 +249,11 @@ final readonly class PageController
             $data + ['currentUser' => $context->user()],
             $context->csrfToken(),
         ));
+    }
+
+    private static function pageOf(Context $context): Page
+    {
+        return new Page($context->request->queryInt('page', 1), $context->request->queryInt('size', 50));
     }
 
     private function returnTo(Context $context): ?string

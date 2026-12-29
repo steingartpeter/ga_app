@@ -234,6 +234,7 @@ final readonly class NoticeService
 
         return $this->execute($actor, $requestId, 'inbound.resolve_unknown_goods', $payload, function () use (
             $actor,
+            $requestId,
             $unknownGoodsId,
             $note,
         ): InboundResult {
@@ -246,6 +247,16 @@ final readonly class NoticeService
                 throw new ConflictException(ErrorCode::UnknownGoodsClosed, 'A jelzést már lezárták.');
             }
             $this->unknownGoods->resolve($unknownGoodsId, $actor->userId, $note);
+            $this->audit->record(
+                $actor,
+                $seen->ownerId,
+                'inbound_unknown_goods.resolve',
+                'inbound_unknown_goods',
+                $unknownGoodsId,
+                $requestId,
+                ['status' => 'OPEN'],
+                ['status' => 'RESOLVED', 'note' => $note],
+            );
 
             return new InboundResult(
                 $notice->shipmentId,

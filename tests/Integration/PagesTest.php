@@ -2,9 +2,6 @@
 
 declare(strict_types=1);
 
-use App\Core\Request;
-use App\Core\Response;
-use App\Http\HttpServices;
 use Tests\Support\Assert;
 use Tests\Support\Browser;
 use Tests\Support\Suite;
@@ -13,33 +10,7 @@ use Tests\Support\World;
 
 /** A képernyők kiszolgálón készülő része (spec-03, 3.7). */
 return static function (Suite $suite): void {
-    /** Az oldal HTML-je, miután a CSP-nek megfelel, és minden hivatkozott fájlja létezik. */
-    $checked = static function (Response $response, int $status = 200): string {
-        Assert::same($status, $response->status);
-        $html = $response->body;
-        Assert::true(
-            // Az attribútum csak címkén belül számít: szövegként, átalakítva a felhasználó nevében is állhat.
-            preg_match('/<script|<style|<[^>]*\s(?:style|on\w+)\s*=|javascript:/i', WebApp::withoutModule($html), $match) === 0,
-            'Beágyazott script vagy style: ' . ($match[0] ?? ''),
-        );
-        preg_match_all('~(?:href|src)="(/index\.php/[^"]+)"~', $html, $modules);
-        // A hibaoldalnak nincs modulja.
-        Assert::same($status === 200 ? 1 : 0, count($modules[1]), 'A hivatkozott modulok száma');
-        foreach ($modules[1] as $path) {
-            Assert::same(200, HttpServices::assets()->respond(new Request('GET', $path))?->status, "Hiányzó modul: {$path}");
-        }
-        preg_match_all('~(?:href|src)="(/assets/[^"?]+)\?v=[0-9a-f]{16}"~', $html, $files);
-        Assert::same(3, count($files[1]), 'A hivatkozott stílusok és képek száma');
-        foreach ($files[1] as $path) {
-            Assert::true(is_file(__DIR__ . "/../../public{$path}"), "Hiányzó fájl: {$path}");
-        }
-        preg_match_all('/\sid="([^"]+)"/', $html, $ids);
-        Assert::same(array_unique($ids[1]), $ids[1], 'Ismétlődő id');
-        preg_match_all('/<label for="([^"]+)"/', $html, $labels);
-        Assert::same([], array_diff($labels[1], $ids[1]), 'Mező nélküli címke');
-
-        return $html;
-    };
+    $checked = WebApp::checkedPage(...);
     /** @return list<string> */
     $links = static function (string $html): array {
         preg_match_all('~href="(/[^"]*)"~', $html, $found);
@@ -59,7 +30,7 @@ return static function (Suite $suite): void {
             $isAdmin = $role === 'admin';
             $home = $checked($b->get('/'));
             Assert::same($isAdmin, in_array('/users', $links($home), true), "{$role}: menüpont");
-            Assert::same(!$isAdmin, str_contains($home, 'nincs olyan menüpont'), "{$role}: üres menü üzenete");
+            Assert::true(in_array('/inbound', $links($home), true), "{$role}: a beérkezéseket minden szerepkör olvashatja");
             foreach (['/m', '/password', '/m/password'] as $path) {
                 Assert::same($isAdmin && $path === '/password', in_array('/users', $links($checked($b->get($path))), true), "{$role}: {$path}");
             }

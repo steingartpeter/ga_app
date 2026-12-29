@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Core\Request;
+use App\Core\Response;
 use App\Domain\User\Actor;
 use App\Domain\User\BcryptHasher;
 use App\Http\HttpServices;
@@ -26,14 +28,15 @@ final class WebApp
         $this->http = $this->services();
     }
 
-    /** @param array<string, mixed> $settings eltérő beállítások */
-    public function services(array $settings = []): HttpServices
+    /** @param array<string, mixed> $settings eltérő beállítások @param string $views a sablonok mappája */
+    public function services(array $settings = [], string $views = __DIR__ . '/../../views'): HttpServices
     {
         return HttpServices::create(
             $this->world->environment->app,
             array_replace_recursive(Environment::config(), ['storage_root' => $this->root], $settings),
             $this->clock,
             $this->hasher,
+            $views,
         );
     }
 
@@ -93,6 +96,35 @@ final class WebApp
         Browser::data($browser->login($username, self::PASSWORD, $surface));
 
         return $browser;
+    }
+
+    /** Az oldal HTML-je, miután a CSP-nek megfelel, és minden hivatkozott fájlja létezik. */
+    public static function checkedPage(Response $response, int $status = 200): string
+    {
+        Assert::same($status, $response->status);
+        $html = $response->body;
+        Assert::true(
+            // Az attribútum csak címkén belül számít: szövegként, átalakítva a felhasználó nevében is állhat.
+            preg_match('/<script|<style|<[^>]*\s(?:style|on\w+)\s*=|javascript:/i', self::withoutModule($html), $match) === 0,
+            'Beágyazott script vagy style: ' . ($match[0] ?? ''),
+        );
+        preg_match_all('~(?:href|src)="(/index\.php/[^"]+)"~', $html, $modules);
+        // A hibaoldalnak nincs modulja.
+        Assert::same($status === 200 ? 1 : 0, count($modules[1]), 'A hivatkozott modulok száma');
+        foreach ($modules[1] as $path) {
+            Assert::same(200, HttpServices::assets()->respond(new Request('GET', $path))?->status, "Hiányzó modul: {$path}");
+        }
+        preg_match_all('~(?:href|src)="(/assets/[^"?]+)\?v=[0-9a-f]{16}"~', $html, $files);
+        Assert::same(3, count($files[1]), 'A hivatkozott stílusok és képek száma');
+        foreach ($files[1] as $path) {
+            Assert::true(is_file(__DIR__ . "/../../public{$path}"), "Hiányzó fájl: {$path}");
+        }
+        preg_match_all('/\sid="([^"]+)"/', $html, $ids);
+        Assert::same(array_unique($ids[1]), $ids[1], 'Ismétlődő id');
+        preg_match_all('/<label for="([^"]+)"/', $html, $labels);
+        Assert::same([], array_diff($labels[1], $ids[1]), 'Mező nélküli címke');
+
+        return $html;
     }
 
     /**

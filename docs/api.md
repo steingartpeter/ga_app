@@ -506,3 +506,51 @@ A `type` értéke `BLOCK` vagy `UNBLOCK`; a `status` értéke `PENDING`, `COMPLE
 | `POST /api/blocks/{id}/cancel` | `stock.block` | – (mindkét feladatfajtához) | `TASK_CLOSED`, `TASK_WRONG_TYPE` |
 
 Az indítás válaszának `task_id` mezője az új feladat; készletmozgás csak az igazoláskor készül. Ismeretlen `source_status` vagy `target_status` érték 422 `INVALID_INPUT`.
+
+## Irodai beérkeztetés
+
+A `docs/spec-04-raktari-kepernyok.md` I1, I2, I4 és I6 képernyőihez. Az oldalak a kiszolgálón, adattal együtt készülnek, mint a felhasználók listája; olvasó JSON-végpont nem tartozik hozzájuk. Az idegen és a nem létező rekord oldala azonos 404. Minden adat a munkamenet tulajdonosi szűrőjével készül. A kolli és a tétel felvételét az „Átvétel” fejezet végpontjai végzik.
+
+### Oldalak
+
+Az olvasás joga `stock.view` vagy `stock.view_all`; lent: „olvasás”.
+
+| Cím | Hozzáférés | Sablon | Változók a `$currentUser` mellett |
+|---|---|---|---|
+| `GET /inbound` | olvasás | `desktop/inbound` | `$list`, `$filter` |
+| `GET /inbound/pending` | olvasás | `desktop/inbound-pending` | `$list` |
+| `GET /inbound/shipments/{id}` | olvasás | `desktop/inbound-shipment` | `$shipment`, `$differences` |
+| `GET /inbound/packages/{id}` | olvasás | `desktop/inbound-package` | `$package`, `$receipts` |
+| `GET /inbound/files` | olvasás | `desktop/inbound-files` | `$list`, `$filter` |
+| `GET /inbound/files/{id}` | olvasás | `desktop/inbound-file` | `$file` |
+| `GET /items/new` | `item.manage`, `item.manage_all` | `desktop/item-new` | `$owners`, `$prefill` |
+
+- **`/inbound`:** paraméterei a `GET /api/shipments` paraméterei (`status`, `q`, `page`, `size`), a `$list` a válasza. A `$filter`: `status` (a kért állapotok listája, üresen mind) és `q`. Az eltérésre várók szűrője: `status=DISCREPANCY`.
+- **`/inbound/pending`:** a `$list` a `GET /api/inbound/pending-items` válasza, `page` és `size` paraméterrel.
+- **Szállítmány:** a `$shipment` a `GET /api/shipments/{id}` válasza; az avizók mezői mellett `original_notice_id`, `closed_at` és `closing_note`. A `closing_note` `null` annak, aki nem lát minden tulajdonost, akkor is, ha van megjegyzés: a lap ilyenkor ne állítsa, hogy nincs. A `$differences` a `GET /api/shipments/{id}/differences` válasza; az `unknown_goods` a lezártakat is tartalmazza, `status` (`OPEN`, `RESOLVED`) és `resolution_note` mezővel, ez utóbbi a `closing_note` szabályával.
+- **Kolli:** a `$package` a `GET /api/packages/{id}` válasza, `source` (a szállítmányé) és `lines` mezővel. A tétel mezői az eltérések `lines` mezői, és `purchase_order_number`, `purchase_order_line`. `inbound.view_value` joggal `value_amount` (tizedes szöveg vagy `null`) és `value_currency` is; jog nélkül a két kulcs hiányzik. A `$receipts` a `GET /api/packages/{id}/receipts` listája.
+- **`/inbound/files`:** `status` (`RECEIVED`, `PROCESSING`, `PROCESSED`, `FAILED`, `REJECTED`; elhagyva mind), `page`, `size`. A `$list`: `{"files": […], "page", "size", "total"}`, a fájl mezői: `id`, `channel_code`, `original_name`, `status`, `attempt_count`, `received_at`, `finished_at`, `rejection_reason` (a `closing_note` szabályával), `owners` (`id`, `code`, `name`).
+- **Fájl:** a `$file` a fenti mezők, és `errors`: `{"rows": […], "page", "size", "total"}`, a legutóbbi próbálkozás elöl. Egy hiba: `id`, `attempt`, `owner_id`, `line_number`, `field`, `received_value`, `code`, `message`, `created_at` és `new_item`. A `new_item` `{"owner_id", "item_number"}` az `ITEM_UNKNOWN` sornál, ha a néző a tulajdonos cikkeit kezelheti, a tulajdonos aktív, és a kapott érték cikkszámként használható; egyébként `null`.
+- **`/items/new`:** az `$owners` a kezelhető, aktív tulajdonosok (`id`, `code`, `name`). A `$prefill` az elhagyható `owner_id`, `item_number` és `file_id` paraméterből: `{"owner_id", "item_number", "file_id"}`; ami hibás vagy nem látható, `null`, külön üzenet nélkül.
+
+### Írás
+
+Az avizó, szállítmány, jelzés és átvétel műveleteinek törzsében `request_id` is van, ezeket a `submitOnce()` küldi; a siker státusza 200, a válasz mint az átvétel írásainál. A `…_NOT_FOUND` kód 404, a többi 409, a hibás bevitel 422 `INVALID_INPUT`.
+
+| Végpont | Hozzáférés | Törzs | Feltétel; főbb hibák |
+|---|---|---|---|
+| `POST /api/notices/{id}/close` | `inbound.resolve` | `note` | `DISCREPANCY` állapot, nincs nyitott jelzés; `NOTICE_STATUS_NOT_ALLOWED`, `UNKNOWN_GOODS_OPEN` |
+| `POST /api/notices/{id}/reopen` | `inbound.resolve` | – | `DISCREPANCY` állapot; `NOTICE_STATUS_NOT_ALLOWED` |
+| `POST /api/notices/{id}/cancel` | `inbound.resolve` | `reason` | `RECEIVING` állapotú, kézi avizó, készletre vett darab, nyitott jelzés és „nem fér el” jelzés nélkül; `NOTICE_STATUS_NOT_ALLOWED`, `NOTICE_NOT_MANUAL`, `NOTICE_HAS_RECEIPTS`, `UNKNOWN_GOODS_OPEN`, `PACKAGE_HAS_OPEN_NO_FIT` |
+| `POST /api/shipments/{id}/close-not-arrived` | `inbound.resolve` | `note` | minden avizó `ANNOUNCED`; `NOTICE_STATUS_NOT_ALLOWED` |
+| `POST /api/shipments/{id}/cancel` | `inbound.resolve` | `reason` | mint fent |
+| `POST /api/unknown-goods/{id}/resolve` | `inbound.authorize` | `note` | nyitott jelzés; `UNKNOWN_GOODS_CLOSED` |
+| `POST /api/receipts/{id}/correct` | `inbound.resolve` | `quantity` (0 vagy több, a könyveltnél kisebb), `reason`, `count_location` (elhagyható) | `VALID` állapotú átvétel, folyamatban lévő vagy eltérésre váró avizón; `NOTICE_STATUS_NOT_ALLOWED`, `COUNT_LOCATION_REQUIRED`, `RECEIPT_NOT_FOUND`, `RECEIPT_NOT_VALID`, `OWNER_INACTIVE`, a cikk szünetelése, a hely hibái |
+| `POST /api/inbound-files/{id}/restart` | `interface.manage` | – (nincs `request_id`) | `FAILED` állapot; `FILE_STATUS_NOT_ALLOWED` (`details.status`) |
+| `POST /api/inbound-files/{id}/reject` | `interface.manage` | `reason` (nincs `request_id`) | mint fent |
+| `POST /api/items` | `item.manage`, `item.manage_all` | `owner_id`, `item_number`, `name`, `barcode` (elhagyható; nincs `request_id`) | `OWNER_NOT_FOUND`, `OWNER_INACTIVE`, `ITEM_NUMBER_EXISTS`, `ITEM_BARCODE_EXISTS` |
+
+- A szöveges mezők (`note`, `reason`) kötelezők, legfeljebb 500 karakteresek. Sortörést a kiszolgáló nem fogad (422 `INVALID_INPUT`); a felület küldés előtt szóközre cseréli.
+- **Átvétel javítása:** a válasz készletművelet. Ha a `count_request_id` ki van töltve, készletmozgás nem készült, hanem leltárkérés. `COUNT_LOCATION_REQUIRED` hibánál a felület elkéri a leltározandó helyet, és új `request_id`-val küldi újra.
+- **Fájl:** a válasz `{"id": 7, "status": "RECEIVED"}`, elvetésnél `REJECTED`. Bizonytalan kimenetelnél az adatlap újratöltése mutatja az állapotot.
+- **Cikk:** a válasz 201: `{"item_id", "owner_id", "item_number", "item_name"}`, a cikkszám már nagybetűs. Bizonytalan kimenetelnél az ismétlés `ITEM_NUMBER_EXISTS` hibája jelzi, hogy a cikk létrejött.

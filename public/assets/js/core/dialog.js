@@ -45,8 +45,9 @@ export function guardDialog(dialog) {
  * Ablak a böngésző saját párbeszédablakával; bezáráskor a tartalmával együtt kikerül az oldalból.
  * @param {{title: string, content: (Node|string)[], isDismissible?: boolean}} options isDismissible: Esc billentyűvel
  *     bezárható-e
- * @returns {{close: (value?: string) => void, closed: Promise<string>, focusTitle: () => void}} closed: a close() értéke,
- *     Esc után üres; focusTitle: olyan ablakhoz, amelynek egyik gombja sem ártalmatlan
+ * @returns {{close: (value?: string) => void, closed: Promise<string>, focusTitle: () => void,
+ *     setLocked: (isLocked: boolean) => void}} closed: a close() értéke, Esc után üres; focusTitle: olyan ablakhoz, amelynek
+ *     egyik gombja sem ártalmatlan; setLocked: küldés idejére az ablak bezárásának tiltása
  */
 export function openDialog({ title, content, isDismissible = true }) {
     const id = `dialog-title-${++sequence}`;
@@ -69,6 +70,7 @@ export function openDialog({ title, content, isDismissible = true }) {
             dialog.close(value);
         },
         closed,
+        setLocked: lock,
         focusTitle() {
             // Csak itt fókuszálható: a showModal() különben minden ablaknál a címre állna az első gomb helyett.
             heading.tabIndex = -1;

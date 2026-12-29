@@ -253,19 +253,23 @@ final class InboundQueryRepository extends QueryRepository
      */
     public function files(?array $ownerIds, ?InboundFileStatus $status, Page $page): array
     {
-        [$filter, $parameters] = $this->fileFilter($ownerIds);
-        if ($status !== null) {
-            $filter .= ' AND f.status = :status';
-            $parameters['status'] = $status->value;
-        }
+        [$filter, $parameters] = self::fileFilter($ownerIds, $status);
 
         return $this->fileRows($filter, $parameters, self::limit($page));
+    }
+
+    /** @param list<int>|null $ownerIds */
+    public function countFiles(?array $ownerIds, ?InboundFileStatus $status): int
+    {
+        [$filter, $parameters] = self::fileFilter($ownerIds, $status);
+
+        return (int) $this->row("SELECT COUNT(*) AS total FROM inbound_files f WHERE 1 = 1{$filter}", $parameters)['total'];
     }
 
     /** @param list<int>|null $ownerIds @return array<string, mixed>|null */
     public function file(?array $ownerIds, int $fileId): ?array
     {
-        [$filter, $parameters] = $this->fileFilter($ownerIds);
+        [$filter, $parameters] = self::fileFilter($ownerIds);
 
         return $this->fileRows("{$filter} AND f.id = :id", $parameters + ['id' => $fileId], '')[0] ?? null;
     }
@@ -304,6 +308,17 @@ final class InboundQueryRepository extends QueryRepository
              ORDER BY e.attempt DESC, e.id " . self::limit($page),
             ['id' => $fileId] + $parameters,
         );
+    }
+
+    /** @param list<int>|null $ownerIds */
+    public function countFileErrors(?array $ownerIds, int $fileId): int
+    {
+        [$filter, $parameters] = self::ownerFilter('e.owner_id', $ownerIds);
+
+        return (int) $this->row(
+            "SELECT COUNT(*) AS total FROM inbound_file_errors e WHERE e.inbound_file_id = :id{$filter}",
+            ['id' => $fileId] + $parameters,
+        )['total'];
     }
 
     // ---------------------------------------------------------------- Részlépések
@@ -364,7 +379,7 @@ final class InboundQueryRepository extends QueryRepository
     private function packageRows(string $condition, array $parameters): array
     {
         $packages = $this->all(
-            "SELECT p.id, p.notice_id, n.shipment_id, n.shipment_number, n.status AS notice_status, p.owner_id,
+            "SELECT p.id, p.notice_id, n.shipment_id, n.shipment_number, n.status AS notice_status, s.source, p.owner_id,
                     w.name AS owner_name, p.package_number, p.package_type, p.sequence_number, v.invoice_number,
                     p.origin, p.status, z.barcode AS zone, p.arrived_at, p.done_at, d.display_name AS done_by, "
                     . ReceiptRepository::PACKAGE_HAS_STOCK . " AS has_receipts,
@@ -379,6 +394,7 @@ final class InboundQueryRepository extends QueryRepository
                         AS received_line_count
              FROM inbound_packages p
              JOIN inbound_notices n ON n.id = p.notice_id
+             JOIN inbound_shipments s ON s.id = n.shipment_id
              JOIN owners w ON w.id = p.owner_id
              LEFT JOIN locations z ON z.id = p.zone_location_id
              LEFT JOIN users d ON d.id = p.done_by
@@ -440,20 +456,23 @@ final class InboundQueryRepository extends QueryRepository
         );
     }
 
-    /** @param list<int>|null $ownerIds @return array{string, array<string, int>} */
-    private function fileFilter(?array $ownerIds): array
+    /** @param list<int>|null $ownerIds @return array{string, array<string, int|string>} „ AND …” feltétel az f táblára */
+    private static function fileFilter(?array $ownerIds, ?InboundFileStatus $status = null): array
     {
+        [$filter, $parameters] = $status === null
+            ? ['', []]
+            : [' AND f.status = :status', ['status' => $status->value]];
         if ($ownerIds === null) {
-            return ['', []];
+            return [$filter, $parameters];
         }
         [$errors, $errorParameters] = self::ownerFilter('e.owner_id', $ownerIds, 'error_owner');
         [$notices, $noticeParameters] = self::ownerFilter('n.owner_id', $ownerIds, 'notice_owner');
 
         return [
-            " AND (EXISTS (SELECT 1 FROM inbound_file_errors e WHERE e.inbound_file_id = f.id{$errors})
+            "{$filter} AND (EXISTS (SELECT 1 FROM inbound_file_errors e WHERE e.inbound_file_id = f.id{$errors})
                  OR EXISTS (SELECT 1 FROM inbound_shipments s JOIN inbound_notices n ON n.shipment_id = s.id
                             WHERE s.inbound_file_id = f.id{$notices}))",
-            $errorParameters + $noticeParameters,
+            $parameters + $errorParameters + $noticeParameters,
         ];
     }
 

@@ -37,12 +37,18 @@ final readonly class PackageController
 
     public function pendingItems(Context $context): Response
     {
+        return Response::data(self::pendingItemsFrom($this->warehouse, $context));
+    }
+
+    /** @return array<string, mixed> az oldal és a JSON-végpont közös része */
+    public static function pendingItemsFrom(WarehouseServices $warehouse, Context $context): array
+    {
         $request = $context->request;
 
-        return Response::data($this->warehouse->inbound()->overview->pendingItems(
+        return $warehouse->inbound()->overview->pendingItems(
             $context->user()->actor,
             new Page($request->queryInt('page', 1), $request->queryInt('size', 50)),
-        ));
+        );
     }
 
     public function show(Context $context): Response
@@ -120,6 +126,21 @@ final readonly class PackageController
             $context->request->requestId(),
             $context->parameters['id'],
             $context->request->string('item_code'),
+        )->toArray());
+    }
+
+    /** Téves átvétel javítása; a válaszban vagy a könyvelés, vagy a leltárkérés azonosítója szerepel. */
+    public function correctReceipt(Context $context): Response
+    {
+        $request = $context->request;
+
+        return Response::data($this->warehouse->stock()->movements->correctReceipt(
+            $context->user()->actor,
+            $request->requestId(),
+            $context->parameters['id'],
+            $request->int('quantity'),
+            $request->string('reason'),
+            $request->optionalString('count_location'),
         )->toArray());
     }
 }

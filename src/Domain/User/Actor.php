@@ -60,7 +60,18 @@ final readonly class Actor
     /** Az item.manage csak a hozzárendelt tulajdonosokra szól, akkor is, ha a felhasználó mindenkiét olvashatja. */
     public function canManageItemsOf(int $ownerId): bool
     {
-        return $this->can(Permission::ItemManageAll)
-            || ($this->can(Permission::ItemManage) && in_array($ownerId, $this->ownerIds, true));
+        $ownerIds = $this->itemOwnerIds();
+
+        return $ownerIds === null || in_array($ownerId, $ownerIds, true);
+    }
+
+    /** Akiknek a cikkeit kezelheti. NULL: mindegyik; üres: egyik sem. @return list<int>|null */
+    public function itemOwnerIds(): ?array
+    {
+        return match (true) {
+            $this->can(Permission::ItemManageAll) => null,
+            $this->can(Permission::ItemManage) => $this->ownerIds,
+            default => [],
+        };
     }
 }

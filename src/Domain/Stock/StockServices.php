@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domain\Stock;
 
 use App\Core\TransactionManager;
+use App\Domain\Item\ItemOwners;
 use App\Domain\Item\ItemRepository;
 use App\Domain\Item\ItemService;
 use App\Domain\Location\LocationAssignmentRepository;
@@ -26,6 +27,7 @@ final readonly class StockServices
         public StockMovementService $movements,
         public ItemService $items,
         public StockOverview $overview,
+        public ItemOwners $itemOwners,
     ) {
     }
 
@@ -85,6 +87,7 @@ final readonly class StockServices
                 $locations,
                 $picking,
             ),
+            new ItemOwners($owners),
         );
     }
 }

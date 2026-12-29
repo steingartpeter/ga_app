@@ -39,8 +39,8 @@ A jogokat a kiszolgáló minden kérésnél ellenőrzi, a menü elrejtése csak 
 | M8 | Áthelyezések | `/m/transfers`, `/m/transfers/{id}` | Végrehajtás: `transfer.confirm`; célhely módosítása, lemondás: `transfer.manage` | Végrehajtás: `warehouse_worker`; kezelés: `trouble_shooter`, `warehouse_manager` |
 | M9 | Áthelyezés indítása | `/m/transfers/new` | `transfer.start` | `trouble_shooter`, `warehouse_manager` |
 | M10 | Zárolás és feloldás | `/m/blocks`, `/m/blocks/new`, `/m/blocks/{id}` | Indítás, lemondás: `stock.block`; lista és igazolás: `transfer.confirm` vagy `stock.block` | Indítás: `trouble_shooter`, `warehouse_manager`; igazolás: ők és a `warehouse_worker` |
-| I1 | Beérkezések | `/inbound` | `stock.view` vagy `stock.view_all` | Minden szerepkör, a saját látókörével |
-| I2 | Szállítmány adatlapja | `/inbound/shipments/{id}` | Olvasás: mint I1; műveletek: `inbound.authorize`, `inbound.resolve` | Műveletek: `trouble_shooter`, `warehouse_manager` |
+| I1 | Beérkezések | `/inbound`, `/inbound/pending` | `stock.view` vagy `stock.view_all` | Minden szerepkör, a saját látókörével |
+| I2 | Szállítmány és kolli adatlapja | `/inbound/shipments/{id}`, `/inbound/packages/{id}` | Olvasás: mint I1; műveletek: `inbound.authorize`, `inbound.resolve` | Műveletek: `trouble_shooter`, `warehouse_manager` |
 | I3 | Kézi avizó | `/inbound/new` | `inbound.authorize` | `trouble_shooter`, `warehouse_manager` |
 | I4 | Importfájlok | `/inbound/files`, `/inbound/files/{id}` | Olvasás: mint I1; újraindítás, elvetés: `interface.manage` | Művelet: `admin` |
 | I5 | Sikertelen visszajelzések | `/inbound/messages` | Olvasás: `interface.manage` vagy `stock.view_all`; újraindítás: `interface.manage` | Művelet: `admin` |
@@ -273,7 +273,7 @@ Az elrendezés **[J]**.
 
 - **Beérkezett, betárolásra vár [K]:** az I1 képernyő nézete tulajdonosonként és cikkenként, a kipakolásra váró kollik hátralévő mennyiségével. Felirata: „Az okmány szerint, még nem ellenőrzött mennyiség.”
 - **I1 – Beérkezések:** szállítmányok szűrése állapotra, lapozással; tulajdonos, fuvarozó, érkezett kollik, állapot. Külön szűrő az eltérésre várókra.
-- **I2 – Szállítmány adatlapja:** avizók tulajdonosonként, kollik, tételek, átvételek, ismeretlenáru-jelzések, eltérések. Műveletek:
+- **I2 – Szállítmány adatlapja:** avizók tulajdonosonként, kollik, ismeretlenáru-jelzések, eltérések. A tételek és az átvételek a kolli saját lapján vannak, mert egy szállítmányban több száz kolli is lehet **[J]**. Műveletek:
 
 | Művelet | Jogosultság | Feltétel, bevitel |
 |---|---|---|
@@ -285,7 +285,7 @@ Az elrendezés **[J]**.
 | Kézi avizó megszüntetése | `inbound.resolve` | Folyamatban lévő kézi avizó, készletre vett darab nélkül |
 
 - **I3 – Kézi avizó:** előbb a hibás fájlok listája jelenik meg, hogy ne készüljön avizó javítható fájl mellé **[K]**. Utána tulajdonos, szállítmányazonosító, kollik cikkekkel és kötelező számlaszámmal, vagy az eredeti avizó számlaszám nélkül. A felület legfeljebb 100 kollit és 500 tételt fogad.
-- **I4 – Importfájlok:** csatorna, fájlnév, érkezés, állapot, próbálkozások. Az adatlapon a hibák próbálkozásonként: sor, mező, kapott érték, üzenet. Újraindítás után: „A fájl a következő ütemezett futáskor kerül sorra.” Elvetéshez indok kell. A fájl nem szerkeszthető **[K]**.
+- **I4 – Importfájlok:** csatorna, fájlnév, érkezés, állapot, próbálkozások. Az adatlapon a hibák próbálkozásonként: sor, mező, kapott érték, üzenet. Újraindítás után: „A fájl a következő ütemezett futáskor kerül sorra.” Elvetéshez indok kell. A fájl nem szerkeszthető **[K]**. Az `ITEM_UNKNOWN` hibasorban „Cikk felvétele” hivatkozás látszik annak, aki a tulajdonos cikkeit kezelheti.
 - **I5 – Sikertelen visszajelzések:** tulajdonos, fájlnév, hiba oka, próbálkozások; a sikertelen küldés újraindítható.
 - **I6 – Új cikk felvétele:** tulajdonos (csak a látható, aktív tulajdonosok), cikkszám, megnevezés, elhagyható vonalkód. A cikkszám nagybetűssé alakul **[K]**. Az `ITEM_UNKNOWN` hibasorból nyitva a tulajdonos és a cikkszám kitöltött, ha a hibasor tartalmazza. Felvétel után a fájlt az `admin` indítja újra.
 
@@ -369,7 +369,7 @@ Elkészült az 1. szakaszban: H1 (a 4–5. szakasz végpontjai kivételével), H
 | H8 | Az időpontok ISO UTC alakban | Az `InboundOverview` és az `OutboxService` ma nyers adatbázis-értéket ad |
 | H9 | Ütközésvizsgálat a méreteknél: a korábbi értékek eltérésekor `CONCURRENT_CHANGE` | Ma az utolsó mentés nyer |
 | H10 | Menüpont több lehetséges joggal | A menü ma egyetlen jogot kezel |
-| H11 | Tulajdonosok listája `inbound.authorize`, illetve cikkfelvételi joggal | I3, I6; a mostani lista `user.manage` jogot kér |
+| H11 | Tulajdonosok listája `inbound.authorize`, illetve cikkfelvételi joggal | I3, I6; a felhasználókezelés listája `user.manage` jogot kér. A cikkfelvételi rész (I6) kész, az I3 tulajdonoslistája hiányzik |
 | H12 | A hibás fájlokból kiolvasott számlaszámok | A `spec-02` 3.8 előírja; ma nem tárolt. Addig csak a fájlok listája látszik |
 | H13 | Közös felületi modul a szkenneléshez és a függő kérésekhez | 3.1, 3.3 |
 | H14 | Teljes kézi avizó 64 KB feletti kéréssel | Nem készül el: az I3 felületi korlátja elég |
@@ -448,6 +448,9 @@ Minden új lekérdezés a munkamenet tulajdonosi szűrőjével fut **[K]**.
 
 **Kiegészítés a megrendelői döntések alapján**
 
+- **AC-176** Adott egy hibás fájl `ITEM_UNKNOWN` sorral. Amikor a tulajdonos beszerzője megnyitja, akkor a sorból a kitöltött cikkfelvételi űrlapra jut; aki a tulajdonos cikkeit nem kezelheti, annál nincs hivatkozás.
+- **AC-177** Adott egy avizó várt, folyamatban lévő, eltérésre váró és lezárt állapotban. Amikor a jogosult megnyitja a szállítmányt, akkor csak az adott állapotban elvégezhető műveletek gombjai látszanak; jog nélkül egyik sem, és a közvetlen kérés 403.
+- **AC-178** Adott egy tételérték. Amikor `inbound.view_value` jog nélkül nyitják meg a kolli lapját, akkor az érték és a pénznem sem a lapon, sem a forrásában nem szerepel.
 - **AC-150** Adott egy cikk a standard helyén és maradék a `NEW_PART` helyen. Amikor a `trouble_shooter` áthelyezést indít egy szabad helyre, a dolgozó pedig igazolja, akkor a maradék az új helyre betárolható; más szerepkör indítási kérése 403.
 - **AC-151** Adott egy beszerző. Amikor a saját tulajdonosához vesz fel cikket, akkor a cikkszám nagybetűs alakban jön létre; idegen tulajdonosnál 404, foglalt cikkszámnál a mezőnél megjelenő hiba a válasz.
 - **AC-155** Adott az N-01 új cikk hely, amelyen egy tulajdonos DEMO-100 cikke áll. Amikor ugyanannak a tulajdonosnak a DEMO-200 cikkét könyvelnék oda, akkor a kérés elutasítva, nincs könyvelés, és a válasz megnevezi a DEMO-100 cikket. `BLOCKED` helyen ugyanígy. Két egyidejű kérésnél is legfeljebb egy cikk kerül a helyre.

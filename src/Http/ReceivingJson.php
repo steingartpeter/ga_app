@@ -92,13 +92,13 @@ final class ReceivingJson
     }
 
     /** @param list<string> $fields @param list<array<string, mixed>> $rows @return list<array<string, mixed>> */
-    private static function each(array $fields, array $rows): array
+    public static function each(array $fields, array $rows): array
     {
         return array_map(static fn (array $row): array => self::pick($fields, $row), $rows);
     }
 
     /** @param list<string> $fields @param array<string, mixed> $row @return array<string, mixed> */
-    private static function pick(array $fields, array $row): array
+    public static function pick(array $fields, array $row): array
     {
         $picked = [];
         foreach ($fields as $field) {

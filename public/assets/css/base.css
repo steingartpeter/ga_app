@@ -140,7 +140,7 @@ input:not([type="checkbox"], [type="radio"]), select, textarea {
     font: inherit;
 }
 input[readonly] { border-style: dashed; }
-input[aria-invalid="true"]:not([type="checkbox"], [type="radio"]) { border-color: var(--color-danger); }
+input[aria-invalid="true"]:not([type="checkbox"], [type="radio"]), select[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--color-danger); }
 .input-group { display: flex; gap: var(--space-2); }
 .input-group > input { flex: 1; min-width: 0; }
 .input-group > button { flex: none; }

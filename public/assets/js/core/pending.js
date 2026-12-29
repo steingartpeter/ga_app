@@ -31,9 +31,9 @@ const OPERATIONS = Object.entries({
     'notices/ID/unknown-goods': 'Ismeretlen áru jelzése',
     'notices/ID/packages': 'Kolli felvétele',
     'notices/ID/close': 'Eltérés lezárása',
-    'notices/ID/reopen': 'Avizó újranyitása',
-    'notices/ID/cancel': 'Kézi avizó visszavonása',
-    'unknown-goods/ID/resolve': 'Ismeretlen áru rendezése',
+    'notices/ID/reopen': 'Avizó visszaadása átvételre',
+    'notices/ID/cancel': 'Kézi avizó megszüntetése',
+    'unknown-goods/ID/resolve': 'Ismeretlen áru jelzésének lezárása',
     'receipts/ID/correct': 'Átvétel javítása',
     'putaways': 'Betárolás új cikk helyről',
     'no-fit-reports': '„Nem fér el” jelzés',
@@ -106,7 +106,8 @@ export const pendingLabels = () => readAll().map(nameOf);
 /**
  * Az előző oldalról maradt függő kérések felkínálása, egymás után. Amelyiket egy másik lap éppen kezeli, arra vár, és csak
  * akkor kínálja fel, ha az a lap eredmény nélkül bezárult.
- * @param {() => void} onSettled egy művelet eredménye megvan, a képernyő adatai frissítendők
+ * @param {(result: {data?: object, error?: Error}) => void} onSettled egy művelet eredménye megvan, a képernyő adatai
+ *     frissítendők
  */
 export async function offerPending(onSettled = () => {}) {
     // Az egyik kérés várakozása nem tarthatja fel a többit, két ablak viszont nem nyílhat egyszerre.
@@ -122,14 +123,16 @@ async function offer(entry, onSettled) {
         return;
     }
     const place = document.getElementById('page-message');
+    let result;
     try {
-        await settle(entry, true);
+        result = await settle(entry, true);
         showMessage(place, `A művelet rögzítve van. ${nameOf(entry)}.`, { kind: 'success' });
     } catch (error) {
+        result = { error };
         showError(place, error, { text: `${nameOf(entry)}. ${describe(error)}` });
     }
     if (!isPageLocked()) {
-        onSettled();
+        onSettled(result);
     }
 }
 

@@ -72,10 +72,11 @@ return static function (Suite $suite): void {
                 WHERE r.code = 'owner_user' AND p.code IN {$codes}");
         }
     };
-    /** Az átvétel végpontjai. @return list<Route> */
+    /** Az átvétel végpontjai; a jogosult irodai műveleteit az OfficeInboundTest vizsgálja. @return list<Route> */
     $routes = static fn (World $w): array => array_values(array_filter(
         $w->web()->http->router->routes(),
-        static fn (Route $r): bool => preg_match('~\A/api/(shipments|packages|notices)~', $r->pattern) === 1,
+        static fn (Route $r): bool => preg_match('~\A/api/(shipments|packages|notices)~', $r->pattern) === 1
+            && $r->access->permissions !== [Permission::InboundResolve],
     ));
 
     // ---------------------------------------------------------------- Olvasás

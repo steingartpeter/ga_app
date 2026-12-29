@@ -10,6 +10,8 @@ use App\Core\Surface;
 use App\Domain\User\Permission;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BlockingController;
+use App\Http\Controllers\InboundFileController;
+use App\Http\Controllers\ItemController;
 use App\Http\Controllers\NewPartController;
 use App\Http\Controllers\NoFitReportController;
 use App\Http\Controllers\NoticeController;
@@ -38,6 +40,8 @@ final class Routes
         NoFitReportController $reports,
         TransferController $transfers,
         BlockingController $blocking,
+        InboundFileController $files,
+        ItemController $items,
     ): void {
         $manage = Access::permission(Permission::UserManage);
         $receive = Access::permission(Permission::ReceiptConfirm);
@@ -52,6 +56,10 @@ final class Routes
         $anyTransfer = Access::permission(Permission::TransferConfirm, Permission::TransferStart, Permission::TransferManage);
         $block = Access::permission(Permission::StockBlock);
         $confirmOrBlock = Access::permission(Permission::TransferConfirm, Permission::StockBlock);
+        $read = Access::permission(Permission::StockView, Permission::StockViewAll);
+        $resolve = Access::permission(Permission::InboundResolve);
+        $interfaces = Access::permission(Permission::InterfaceManage);
+        $manageItems = Access::permission(Permission::ItemManage, Permission::ItemManageAll);
         $anyone = Access::authenticated();
         $evenTemporary = Access::authenticated(withTemporaryPassword: true);
 
@@ -62,6 +70,14 @@ final class Routes
         }
         $router->add('GET', '/users', $manage, $pages->users(...));
         $router->add('GET', '/users/{id}', $manage, $pages->user(...));
+
+        $router->add('GET', '/inbound', $read, $pages->inbound(...));
+        $router->add('GET', '/inbound/pending', $read, $pages->inboundPending(...));
+        $router->add('GET', '/inbound/shipments/{id}', $read, $pages->inboundShipment(...));
+        $router->add('GET', '/inbound/packages/{id}', $read, $pages->inboundPackage(...));
+        $router->add('GET', '/inbound/files', $read, $pages->inboundFiles(...));
+        $router->add('GET', '/inbound/files/{id}', $read, $pages->inboundFile(...));
+        $router->add('GET', '/items/new', $manageItems, $pages->newItem(...));
 
         $router->add('GET', '/m/receiving', $receive, $pages->receiving(...));
         $router->add('GET', '/m/shipments/{id}', $receive, $pages->shipment(...));
@@ -115,12 +131,18 @@ final class Routes
         $router->add('POST', '/api/notices/{id}/unknown-goods', $receive, $notices->reportUnknownGoods(...));
         $router->add('POST', '/api/notices/{id}/packages', $authorize, $notices->addPackage(...));
 
-        $router->add(
-            'GET',
-            '/api/inbound/pending-items',
-            Access::permission(Permission::StockView, Permission::StockViewAll),
-            $packages->pendingItems(...),
-        );
+        $router->add('GET', '/api/inbound/pending-items', $read, $packages->pendingItems(...));
+
+        $router->add('POST', '/api/notices/{id}/close', $resolve, $notices->close(...));
+        $router->add('POST', '/api/notices/{id}/reopen', $resolve, $notices->reopen(...));
+        $router->add('POST', '/api/notices/{id}/cancel', $resolve, $notices->cancel(...));
+        $router->add('POST', '/api/shipments/{id}/close-not-arrived', $resolve, $shipments->closeNotArrived(...));
+        $router->add('POST', '/api/shipments/{id}/cancel', $resolve, $shipments->cancel(...));
+        $router->add('POST', '/api/unknown-goods/{id}/resolve', $authorize, $notices->resolveUnknownGoods(...));
+        $router->add('POST', '/api/receipts/{id}/correct', $resolve, $packages->correctReceipt(...));
+        $router->add('POST', '/api/inbound-files/{id}/restart', $interfaces, $files->restart(...));
+        $router->add('POST', '/api/inbound-files/{id}/reject', $interfaces, $files->reject(...));
+        $router->add('POST', '/api/items', $manageItems, $items->create(...));
 
         // Az olvasáshoz a StockOverview a készlet olvasásának jogát is megköveteli.
         $router->add('GET', '/api/stock/location', Access::permission(
